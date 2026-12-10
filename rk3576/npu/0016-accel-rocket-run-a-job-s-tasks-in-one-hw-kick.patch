@@ -86,10 +86,10 @@ Signed-off-by: gregordinary <33880035+gregordinary@users.noreply.github.com>
  4 files changed, 134 insertions(+), 9 deletions(-)
 
 diff --git a/drivers/accel/rocket/rocket_drv.c b/drivers/accel/rocket/rocket_drv.c
-index f8554f8ca..18b1d6bd7 100644
+index f666961e1..a053b49bb 100644
 --- a/drivers/accel/rocket/rocket_drv.c
 +++ b/drivers/accel/rocket/rocket_drv.c
-@@ -154,7 +154,7 @@ static const struct drm_ioctl_desc rocket_drm_driver_ioctls[] = {
+@@ -140,7 +140,7 @@ static const struct drm_ioctl_desc rocket_drm_driver_ioctls[] = {
  DEFINE_DRM_ACCEL_FOPS(rocket_accel_driver_fops);
  
  /*
@@ -98,7 +98,7 @@ index f8554f8ca..18b1d6bd7 100644
   * not been told to advertise anything reports 0.0.0; userspace reads this to
   * decide what the kernel guarantees.
   *
-@@ -162,10 +162,15 @@ DEFINE_DRM_ACCEL_FOPS(rocket_accel_driver_fops);
+@@ -148,10 +148,15 @@ DEFINE_DRM_ACCEL_FOPS(rocket_accel_driver_fops);
   *         and drm_rocket_task may be extended, the kernel accepts any size from
   *         the v1 layout upward, and a trailing field this kernel does not know
   *         is refused with -E2BIG rather than silently ignored.
@@ -116,7 +116,7 @@ index f8554f8ca..18b1d6bd7 100644
  	.open			= rocket_open,
  	.postclose		= rocket_postclose,
 diff --git a/drivers/accel/rocket/rocket_job.c b/drivers/accel/rocket/rocket_job.c
-index 24c91d057..e98969700 100644
+index c88832802..d4366bda0 100644
 --- a/drivers/accel/rocket/rocket_job.c
 +++ b/drivers/accel/rocket/rocket_job.c
 @@ -12,6 +12,7 @@
@@ -204,7 +204,7 @@ index 24c91d057..e98969700 100644
  	rocket_pc_writel(core, TASK_DMA_BASE_ADDR, PC_TASK_DMA_BASE_ADDR_DMA_BASE_ADDR(0x0));
  
 @@ -450,6 +487,18 @@ static struct dma_fence *rocket_job_run(struct drm_sched_job *sched_job)
- 		core->attached_domain = job->domain;
+ 		core->attached_domain = job->vm;
  	}
  
 +	/*
@@ -236,7 +236,7 @@ index 24c91d057..e98969700 100644
  			if (core->in_flight_job->next_task_idx < core->in_flight_job->task_count) {
  				rocket_job_hw_submit(core, core->in_flight_job);
  				return;
-@@ -793,6 +849,19 @@ static int rocket_ioctl_submit_job(struct drm_device *dev, struct drm_file *file
+@@ -791,6 +847,19 @@ static int rocket_ioctl_submit_job(struct drm_device *dev, struct drm_file *file
  	if (job->task_count == 0)
  		return -EINVAL;
  
@@ -256,9 +256,9 @@ index 24c91d057..e98969700 100644
  	rjob = kzalloc_obj(*rjob);
  	if (!rjob)
  		return -ENOMEM;
-@@ -802,6 +871,13 @@ static int rocket_ioctl_submit_job(struct drm_device *dev, struct drm_file *file
+@@ -800,6 +869,13 @@ static int rocket_ioctl_submit_job(struct drm_device *dev, struct drm_file *file
  	rjob->rdev = rdev;
- 	rjob->domain = rocket_iommu_domain_get(file_priv);
+ 	rjob->vm = rocket_vm_get(file_priv);
  
 +	/*
 +	 * Userspace's per-job chained-submit request.  rocket_job_run ANDs this
@@ -270,7 +270,7 @@ index 24c91d057..e98969700 100644
  	ret = drm_sched_job_init(&rjob->base,
  				 &file_priv->sched_entity,
  				 1, NULL, file->client_id);
-@@ -880,9 +956,8 @@ int rocket_ioctl_submit(struct drm_device *dev, void *data, struct drm_file *fil
+@@ -878,9 +954,8 @@ int rocket_ioctl_submit(struct drm_device *dev, void *data, struct drm_file *fil
  	 * Report a rejected job.  The return was previously discarded, so SUBMIT
  	 * answered 0 even when a job failed validation -- userspace could not
  	 * tell a queued job from a dropped one, and every per-job check (task
@@ -283,7 +283,7 @@ index 24c91d057..e98969700 100644
  	for (i = 0; i < args->job_count; i++) {
  		ret = rocket_ioctl_submit_job(dev, file, &jobs[i]);
 diff --git a/drivers/accel/rocket/rocket_job.h b/drivers/accel/rocket/rocket_job.h
-index 4ae00feec..02d3be8e5 100644
+index 9373c3d02..6eaa22fce 100644
 --- a/drivers/accel/rocket/rocket_job.h
 +++ b/drivers/accel/rocket/rocket_job.h
 @@ -30,6 +30,21 @@ struct rocket_job {

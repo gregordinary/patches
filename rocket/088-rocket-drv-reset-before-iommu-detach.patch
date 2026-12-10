@@ -70,10 +70,10 @@ Signed-off-by: gregordinary <33880035+gregordinary@users.noreply.github.com>
  1 file changed, 20 insertions(+), 12 deletions(-)
 
 diff --git a/drivers/accel/rocket/rocket_job.c b/drivers/accel/rocket/rocket_job.c
-index 260285bcc..67e4f48a5 100644
+index 7f6a88de8..defc0c8ad 100644
 --- a/drivers/accel/rocket/rocket_job.c
 +++ b/drivers/accel/rocket/rocket_job.c
-@@ -469,23 +469,31 @@ rocket_reset(struct rocket_core *core, struct drm_sched_job *bad)
+@@ -480,23 +480,31 @@ rocket_reset(struct rocket_core *core, struct drm_sched_job *bad)
  		if (core->in_flight_job)
  			pm_runtime_put_noidle(core->dev);
  
@@ -84,7 +84,7 @@ index 260285bcc..67e4f48a5 100644
 -		 */
 -		if (core->attached_domain) {
 -			iommu_detach_group(core->attached_domain->domain, core->iommu_group);
--			rocket_iommu_domain_put(core->attached_domain);
+-			rocket_vm_put(core->attached_domain);
 -			core->attached_domain = NULL;
 -		}
 -
@@ -110,7 +110,7 @@ index 260285bcc..67e4f48a5 100644
 +	 */
 +	if (core->attached_domain) {
 +		iommu_detach_group(core->attached_domain->domain, core->iommu_group);
-+		rocket_iommu_domain_put(core->attached_domain);
++		rocket_vm_put(core->attached_domain);
 +		core->attached_domain = NULL;
 +	}
 +

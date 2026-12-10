@@ -1,17 +1,17 @@
 # rocket — RK3588 NPU kernel patches
 
-Thirteen patches to the mainline RK3588 `rocket` DRM-accel driver (`drivers/accel/rocket/`),
-applied to v7.3. Each one is a module rebuild — the kernel image and the device
+Eleven patches to the mainline RK3588 `rocket` DRM-accel driver (`drivers/accel/rocket/`),
+applied to v7.3.8. Each one is a module rebuild — the kernel image and the device
 tree are never touched, so boot is never at risk and a bad outcome is recovered with
 `rmmod` or a reboot. Every hardware access happens from inside the driver's runtime-PM
 and job hooks, so the NPU power domain is always powered first: a register access on an
 unpowered domain is the one operation that wedges this SoC's power firmware.
 
 **Apply the whole series.** It is developed, tested, and measured as a unit, and that is the
-only configuration the userspace projects' published figures describe. Eight of the thirteen
-are required: five of them fix bugs that can crash the kernel, one stops a mis-numbered core
-returning wrong output, one makes the driver hold the clocks it re-rates, and one is the one
-that makes the NPU worth using at all. Two more are the dispatch-floor pair those figures assume,
+only configuration the userspace projects' published figures describe. Six of the eleven
+are required: three of them fix bugs that can crash the kernel, one stops the submit ioctl
+reporting success for a job it refused, one makes the driver hold the clocks it re-rates, and
+one is the one that makes the NPU worth using at all. Two more are the dispatch-floor pair those figures assume,
 a third stops a pooling job waiting out the scheduler's timeout, and a fourth lets a core
 that has just been reset suspend. Exactly one — the
 voltage patch — costs you nothing to omit at today's operating point. The
@@ -21,13 +21,11 @@ cherry-pick.
 | | Patch | What it is |
 |---|---|---|
 | **Required** | `081-rocket-drv-npu-clk.patch` | Raises the NPU compute clock from its 200 MHz boot default to 600 MHz (~1.43× throughput), and makes the park of that clock correct: refcounted (the three cores share one clock) and given a deadline that outlives a host-side gap within one inference. Without it the NPU runs at one-fifth speed; with the lever but without the park fixes it is *worse than stock*. |
-| **Required** | `084-rocket-drv-fix-bo-mm-uaf.patch` | Fixes a **use-after-free** on file close. A latent upstream bug, not a tuning knob. |
-| **Required** | `085-rocket-drv-uapi-extensible-structs.patch` | Fixes a **kernel oops any client can trigger with one malformed submit** (a NULL `job->domain` dereferenced on the cleanup path) and a submit error the ioctl was silently discarding. Also makes the descriptors extensible, which is the precondition for `086`. |
+| **Required** | `085-rocket-drv-uapi-extensible-structs.patch` | Reports **a submit error the ioctl was silently discarding**: a job the kernel refuses fails loudly instead of reporting success to a caller that then waits on a fence nobody will signal. Also makes the descriptors extensible, which is the precondition for `086`. |
 | **Required** | `088-rocket-drv-reset-before-iommu-detach.patch` | Resets the NPU **before** detaching its IOMMU domain. Detaching a core that is still mid-DMA makes the `rk_iommu` stall handshake time out — a `dev_err` per MMU bank on every faulting job, and a **WARN in the IOMMU core** (a taint, and a panic under `panic_on_warn`) when the handshake behind the group's default domain fails too. Reached by any client of `/dev/accel` pointing one unvalidated `regcmd` field at an unmapped address. Needs `083`. |
 | **Required** | `089-rocket-drv-clocks-by-name.patch` | Makes the driver hold the clocks it thinks it holds. `rocket_core_init()` requests the bulk with every `.id` left `NULL`, and a `NULL` `con_id` resolves **by index**, so all four handles come back on `ACLK_NPUn` and none on `hclk`, `pclk` or the SCMI compute clock. Latent today — genpd's `GENPD_FLAG_PM_CLK` keeps the rest running — but the driver holds no reference to the clock it re-rates. Igor Paunovic's, from linux-rockchip. |
 | **Required** | `090-rocket-drv-irq-under-job-lock.patch` | Takes the completion's `OPERATION_ENABLE = 0` and `INTERRUPT_CLEAR` under `job_lock`. `rocket_job_hw_submit()` writes `OPERATION_ENABLE = 1` from inside that lock, so the completion's zero can land after a submit's one and stop a task that has only just started. The second writer is `rocket_reset()`, which a client reaches through the same unvalidated `regcmd` IOVA as `088`. |
 | **Required** | `091-rocket-drv-irq-sync-before-reset.patch` | `090`'s other half. `rocket_reset()` calls `drm_sched_stop()`, which stops the scheduler and returns without waiting for a threaded handler that is already running — so the comment that followed it, "Remaining interrupts have been handled", stated an assumption rather than something the code arranged. A `synchronize_irq()` between the stop and the `job_lock` guard makes it true, and clearing `INTERRUPT_MASK` and `INTERRUPT_CLEAR` first — under `pm_runtime_get_if_active()`, since the function holds no reference of its own — fences both the completion the hardware is still entitled to raise and the one already latched, which the hardirq would find on its shared line and hand to the thread again. Those two writes go under `job_lock`, because `rocket_job_hw_submit()` arms the same register under it and `reset.pending` is set without it, so a submit that has already passed its check would otherwise re-arm the mask behind the reset. The `synchronize_irq()` stays outside, where it cannot wait on the handler that wants the lock. From the RK3576 series at its v13 posting: Jiaxing Hu's patch, suggested by Igor Paunovic. |
-| **Required** | `095-rocket-drv-core-hw-index.patch` | Makes the driver tell the hardware which core it is talking to. `core->index` is assigned the **bind-order slot** but is used as the **hardware core number**, scaled into the CNA/CORE `S_POINTER` registers as `0x10000000 * index`. They agree only while the cores bind as a prefix of the devicetree nodes in devicetree order; otherwise tasks on a mis-numbered core time out and the inference returns **wrong output**. Igor Paunovic's, from linux-rockchip; `Cc: stable`. |
 | Recommended | `083-rocket-drv-iommu-keepattach.patch` | Keeps the IOMMU domain attached across jobs. −20 µs/submit (~38%) on the dispatch floor. |
 | Recommended | `086-rocket-drv-batched-submit.patch` | Runs a job's tasks in one HW kick. Adds the `DRM_ROCKET_JOB_BATCHED` uAPI flag and the 1.1 version that userspace's chaining paths (`ROCKET_BATCH_SUBMIT`, `ROCKET_KACC_CHAIN`) probe for — without it they stay off. |
 | Recommended | `093-rocket-drv-ppu-completion.patch` | Arms the interrupt a **pooling** job can actually raise. A pool enables PPU/PPU_RDMA and has no DPU stage, so the DPU pair the driver arms unconditionally masks off its only completion: no interrupt arrives and the job retires at the scheduler's timeout through a core reset — **~507 ms per pool submit**, with the right answer already in the output BO. Adds the `DRM_ROCKET_JOB_PPU_DONE` uAPI flag and the 1.3 version. Kernel half only; needs `086`. |
@@ -63,8 +61,8 @@ Six, and all of them are real (not just diff context):
   register access takes an async SError. The comment `097` rewrites is also `091`'s, so
   it does not apply to a tree without it either.
 
-`081`, `083`, `084`, `085`, `089`, `090`, `091` and `095` each apply to a pristine
-tree on their own, in any combination. **Applying in ascending numeric order always satisfies the dependencies**, so
+`081`, `083`, `085`, `089` and `091` each apply to a pristine tree on their own under
+`git am --3way`. **Applying in ascending numeric order always satisfies the dependencies**, so
 if you are unsure, just apply them lowest-number first.
 
 `091` is correct on its own too — the `INTERRUPT_MASK` clear and the `synchronize_irq()`
@@ -121,6 +119,9 @@ build](#the-uapi-header-is-part-of-the-kernel-you-build).
 | `081` `083` `084` | yes | yes | 64/64 | stable | yes |
 | `081` `083` `084` `085` | yes | yes | 64/64 | stable | yes |
 | `081` `083` `084` `085` `086` — **the full series** | yes | yes | 64/64 | stable | yes |
+
+`084` in these rows is the BO IOVA-allocator use-after-free fix, a patch of this series at
+the 7.1.1 kernel the rows were measured on. Linux 7.3.8 carries the same fix in the driver.
 
 `088` is not a row either, and for the same reason: it changes nothing a passing job can
 see. Its A/B is on a **Turing RK1** (7.1.1, the rest of the series built out of tree), driving thirty
@@ -275,46 +276,15 @@ If you are benchmarking and see a bimodal distribution, check
 `sudo cat /sys/kernel/debug/clk/clk_summary | grep scmi_clk_npu` — and raise
 `autosuspend_delay_ms` rather than pinning the domain on.
 
-## BO IOVA-allocator use-after-free fix (`084-rocket-drv-fix-bo-mm-uaf.patch`)
-
-**This is a correctness fix, not a tuning knob, and it is an upstream candidate.**
-
-Stock `rocket` keeps each context's IOVA allocator (`struct drm_mm mm` + `mm_lock`) in
-`struct rocket_file_priv` and tears it down (`drm_mm_takedown`) and frees the struct in
-`rocket_postclose`. But a BO's IOVA node is removed only in its GEM `.free` path, and a
-job's BO references are dropped asynchronously by the drm_sched free worker
-(`rocket_job_free` → `rocket_job_cleanup`), which can run after the owning file is closed.
-A just-completed job therefore keeps a BO alive past `postclose`; the later `bo_free` then
-calls `drm_mm_remove_node()` / `mutex_lock()` on the already-`kfree`d `rocket_file_priv` —
-a use-after-free, first visible as a `drm_mm_takedown` "allocator still has nodes"
-`WARNING` (`drivers/gpu/drm/drm_mm.c:965`).
-
-It reproduces with the FFN block (three `NT=3` multicore matmuls open/submit/close many
-short-lived worker fds): on RK3588 a single `ffn_rocket` run emitted up to 8 such warnings.
-The race is timing-dependent (it needs the fd close to win against the free worker), so it
-is intermittent — which is an argument for taking the fix, not against.
-
-The fix moves `mm`/`mm_lock` into `struct rocket_iommu_domain`, which is already
-reference-counted and held by the file, by every mapped BO, and (while attached) by the
-core. The allocator is initialized in `rocket_iommu_domain_create` and torn down in
-`rocket_iommu_domain_destroy` (last reference) — so a late `bo_free` removes its node via
-`bo->domain->mm`, a domain it still holds a reference to, and the takedown runs only when
-the allocator is provably empty.
-
-Independent of every other patch — applies to a pristine tree on its own.
-
 ## Extensible uAPI structs (`085-rocket-drv-uapi-extensible-structs.patch`)
 
 Independent — applies to a pristine tree on its own. Required by `086`.
 
-**It carries a crash fix, which is why it is required and not merely `086`'s precondition.** Stock
-`rocket_ioctl_submit_job()` allocates the job with `kzalloc` and only later resolves its IOMMU
-domain, but a submit that fails to look up a BO handle jumps straight to cleanup — and
-`rocket_iommu_domain_put()` dereferenced `job->domain` unconditionally, still NULL from the
-`kzalloc`. One malformed submit from any client with the device open oopses the kernel. The
-guard is one `if`, matching what `kfree()` and `dma_fence_put()` already do. The same patch
-stops the ioctl **discarding the per-job submit return**, so a job the kernel refuses now fails
-loudly instead of reporting success to a caller that then waits forever on a fence nobody will
+**It carries a correctness fix, which is why it is required and not merely `086`'s
+precondition.** Stock `rocket_ioctl_submit()` discards the return of
+`rocket_ioctl_submit_job()`, so `SUBMIT` answers 0 for a job that failed validation. The patch
+stops at the first rejected job and reports it, so a job the kernel refuses fails loudly
+instead of reporting success to a caller that then waits forever on a fence nobody will
 signal.
 
 The headline change is the uAPI contract. `drm_rocket_submit` carries `job_struct_size` and
@@ -334,7 +304,7 @@ field this kernel does not know. It declares interface version **1.0** (stock le
 is in force.
 
 **No ABI change and no behavior change on today's layouts** — `offsetofend(v1 tail)` equals
-`sizeof()` for both structs, so the accepted set is identical. Beyond the crash fix, its value
+`sizeof()` for both structs, so the accepted set is identical. Beyond the reported submit error, its value
 is that the *next* uAPI addition does not break anyone. `086` is that addition.
 
 ## Reset before IOMMU detach (`088-rocket-drv-reset-before-iommu-detach.patch`)
@@ -621,62 +591,10 @@ version. `PPU_DONE` itself is safe to gate on `>= 1.3` on either part.
 and the defect it fixes was measured on silicon — the fix path itself has not been
 executed. Not represented in the compatibility matrix above for the same reason.
 
-## Cores numbered by devicetree position (`095-rocket-drv-core-hw-index.patch`)
+## Rebinding the cores renumbers the accel device
 
-Igor Paunovic's patch, from linux-rockchip, `Cc: stable` with a `Fixes:` tag against the
-job-submission commit. Independent — applies to a pristine tree on its own.
-
-`rocket_job_hw_submit()` programs the CNA and CORE `S_POINTER` registers with an extra bit,
-`0x10000000 * core->index`, the way the vendor driver derives it from the **hardware
-number** of the core. `rocket_probe()` sets `core->index` to the slot the core takes in
-`rdev->cores[]`, which is **bind order**. The two agree only while the cores that bind are a
-prefix of the devicetree's core nodes, in devicetree order. Bind them back in a different
-order, defer one core's probe behind a sibling's, or disable a core other than the last, and
-every task submitted to a core whose slot is not its hardware number times out after 500 ms;
-the reset that follows does not help, and the inference finishes with **wrong output**.
-Upstream measured it on an Orange Pi 5 Plus over all six bind orders of the three cores:
-only devicetree order ran clean, and the other five produced 27 to 140 `NPU job timed out`
-within one six-second inference, with a bit-exact oracle rejecting the output, or throughput
-falling from 130 to 1.95 inferences per second.
-
-The fix numbers each core by its position among the driver's matching nodes in the
-devicetree, which is what the hardware number is; a disabled core keeps its number.
-`core->index` therefore changes meaning, so every use of it in the fully patched tree was
-audited: six, and **none of them indexes `rdev->cores[]`**. One is the `extra_bit` the patch
-exists to fix, one names the reset workqueue (`rocket-reset-%d`, now the hardware number,
-which is what upstream's KASAN traces read), and four are `dev_info`/`dev_err_probe`/`dev_dbg`
-text. All six are mainline's; none of `081`–`093` adds a use.
-
-The divergence is real on a Turing RK1: rebinding as `fdac`, `fdab`, `fdad` gives
-`fdac0000.npu` core 0 and `fdab0000.npu` core 1, against devicetree positions 1 and 0. The
-wrong-output claim rests on upstream's measurement — no run here drove traffic through
-mis-numbered cores. **Latent for the workflows this stack uses, not active**: an ordinary
-boot binds all cores in devicetree order, and unbinding the *last* core leaves every
-remaining slot equal to its devicetree position, which is what the RK3576 recipe does (core
-1 of two). It is taken because the failure is silent until it is loud and the fix is free.
-
-### What `095` was measured against
-
-Turing RK1, kernel 7.2.0-1-arm64, 2026-09-05, with the series applied to pristine mainline
-`drivers/accel/rocket/` under strict `git am` together with the two core-slot fixes 7.3
-carries: `6eff1d69da` ("search every core slot when a core is removed") in both arms, and
-`89c2c777df` ("search every core slot when looking up a scheduler") in the arm with `095`.
-The module builds clean out of tree against `/lib/modules/7.2.0-1-arm64/build`, loads, all
-three cores bind and the driver reports `rocket 1.3.0`. The full RK3588 gate list of
-`rocket-userspace` passes with and without `095`:
-
-| Stack | ctest | skipped | wall time |
-|---|---|---|---|
-| without `095` | 96/96 | 22 | 381.68 s |
-| with `095` | 96/96 | 22 | 381.05 s |
-
-The 22 skips are the same tests name for name in both arms (18 RK3576-only, plus `siglip`,
-`sam`, `conv_dw_int8_runtime` and `uapi_bo_ranges`) — checked, because a test that quietly
-starts skipping turns a regression into a pass.
-
-**A full unbind/rebind renumbers the accel device.** Unbinding all three cores and binding
-them back brought the device up as `/dev/accel/accel1`, not `accel0`. Everything in
-`rocket-userspace` opens `accel0` by fixed name, so every test took its "no NPU" SKIP path —
+Unbinding all three cores and binding them back brings the device up as `/dev/accel/accel1`, not `accel0`. Everything in
+`rocket-userspace` opens `accel0` by fixed name, so every test takes its "no NPU" SKIP path —
 which reads exactly like a pass with skips, not like a broken device. A module reload puts it
 back on `accel0`. Check the node before believing a post-rebind result.
 
@@ -726,15 +644,13 @@ P=/path/to/patches/rocket
 git am --3way $P/081-rocket-drv-npu-clk.patch                  # required (clock + a correct park)
 git am --3way $P/082-rocket-drv-npu-volt.patch                 # situational; needs 081; no-op <=600 MHz
 git am --3way $P/083-rocket-drv-iommu-keepattach.patch         # recommended (dispatch floor)
-git am --3way $P/084-rocket-drv-fix-bo-mm-uaf.patch            # required (use-after-free fix)
-git am --3way $P/085-rocket-drv-uapi-extensible-structs.patch  # required (oops fix); needed by 086
+git am --3way $P/085-rocket-drv-uapi-extensible-structs.patch  # required (submit errors reported); needed by 086
 git am --3way $P/086-rocket-drv-batched-submit.patch           # recommended; needs 083 + 085
 git am --3way $P/088-rocket-drv-reset-before-iommu-detach.patch    # required (IOMMU stall/WARN); needs 083
 git am --3way $P/089-rocket-drv-clocks-by-name.patch           # required (driver holds the wrong clocks)
 git am --3way $P/090-rocket-drv-irq-under-job-lock.patch       # required (completion vs submit race)
 git am --3way $P/091-rocket-drv-irq-sync-before-reset.patch     # required (090's other half)
 git am --3way $P/093-rocket-drv-ppu-completion.patch            # recommended (pooling completion); needs 086
-git am --3way $P/095-rocket-drv-core-hw-index.patch            # required (wrong core number -> wrong output)
 git am --3way $P/097-rocket-drv-suspend-after-reset.patch      # recommended (core stays resumed after a reset); needs 091
 make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- drivers/accel/rocket/rocket.ko
 ```
@@ -763,7 +679,7 @@ warnings are benign when the kernel was cross-built and you are building nativel
 ## Portability to other RK3588 boards and kernels
 
 These patch the SoC-level `rocket` driver (`drivers/accel/rocket/`), not the board device tree
-or the kernel image, so on any RK3588 board running the same mainline `rocket` (v7.3) they
+or the kernel image, so on any RK3588 board running the same mainline `rocket` (v7.3.8) they
 apply to identical source and rebuild the same way. The one hard requirement
 is that the board runs the mainline `rocket` driver and that the module is rebuilt against the
 exact running kernel.
@@ -776,8 +692,8 @@ The two board-dependent pieces both degrade gracefully:
 - **IRQ affinity** uses GIC interrupt numbers that are kernel/SoC-specific — read
   `/proc/interrupts` for the three `.npu` nodes rather than assuming.
 
-Every patch here applies to v7.3 under **strict** `git am` — no `--3way`, no fuzz — and
-`drivers/accel/rocket/` builds `W=1` clean cross for arm64, checked 2026-10-19. That is an
+The series applies to v7.3.8 in order under **strict** `git am` — no `--3way`, no fuzz — and
+`drivers/accel/rocket/` builds `W=1` clean cross for arm64, checked 2026-12-09. That is an
 apply result, not a run result: the measured figures on this page are v7.1 at 600 MHz and
 have not been re-taken on 7.3. A later mainline may move the driver and require rebasing;
 each patch is small and self-contained, so a rebase is mechanical — but re-verify on that

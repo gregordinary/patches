@@ -81,10 +81,10 @@ Signed-off-by: gregordinary <33880035+gregordinary@users.noreply.github.com>
  4 files changed, 320 insertions(+), 1 deletion(-)
 
 diff --git a/drivers/accel/rocket/rocket_drv.c b/drivers/accel/rocket/rocket_drv.c
-index 445cdf3f9..c7484314b 100644
+index 4c213beb3..f7200e6db 100644
 --- a/drivers/accel/rocket/rocket_drv.c
 +++ b/drivers/accel/rocket/rocket_drv.c
-@@ -149,6 +149,8 @@ static const struct drm_ioctl_desc rocket_drm_driver_ioctls[] = {
+@@ -135,6 +135,8 @@ static const struct drm_ioctl_desc rocket_drm_driver_ioctls[] = {
  	ROCKET_IOCTL(SUBMIT, submit),
  	ROCKET_IOCTL(PREP_BO, prep_bo),
  	ROCKET_IOCTL(FINI_BO, fini_bo),
@@ -93,7 +93,7 @@ index 445cdf3f9..c7484314b 100644
  };
  
  DEFINE_DRM_ACCEL_FOPS(rocket_accel_driver_fops);
-@@ -172,6 +174,11 @@ DEFINE_DRM_ACCEL_FOPS(rocket_accel_driver_fops);
+@@ -158,6 +160,11 @@ DEFINE_DRM_ACCEL_FOPS(rocket_accel_driver_fops);
   *         bump exists so userspace can tell, because on an older kernel a long
   *         batched stream can retire with programs still to run and a caller
   *         that sizes its streams has no other way to know it may stop.
@@ -105,7 +105,7 @@ index 445cdf3f9..c7484314b 100644
   *
   * Userspace MUST NOT self-chain a job's regcmd layout unless the driver reports
   * >= 1.1: an older kernel does not know the flag, would run that chained layout
-@@ -179,7 +186,7 @@ DEFINE_DRM_ACCEL_FOPS(rocket_accel_driver_fops);
+@@ -165,7 +172,7 @@ DEFINE_DRM_ACCEL_FOPS(rocket_accel_driver_fops);
   */
  static const struct drm_driver rocket_drm_driver = {
  	.major			= 1,
@@ -115,18 +115,18 @@ index 445cdf3f9..c7484314b 100644
  	.open			= rocket_open,
  	.postclose		= rocket_postclose,
 diff --git a/drivers/accel/rocket/rocket_gem.c b/drivers/accel/rocket/rocket_gem.c
-index 56aec2fd7..11c59110a 100644
+index 8f802df3e..556984ef2 100644
 --- a/drivers/accel/rocket/rocket_gem.c
 +++ b/drivers/accel/rocket/rocket_gem.c
 @@ -6,6 +6,7 @@
- #include <drm/drm_utils.h>
+ #include <drm/drm_timeout.h>
  #include <drm/rocket_accel.h>
  #include <linux/dma-mapping.h>
 +#include <linux/mm.h>
  #include <linux/iommu.h>
  
  #include "rocket_drv.h"
-@@ -174,6 +175,215 @@ int rocket_ioctl_prep_bo(struct drm_device *dev, void *data, struct drm_file *fi
+@@ -167,6 +168,215 @@ int rocket_ioctl_prep_bo(struct drm_device *dev, void *data, struct drm_file *fi
  	return ret;
  }
  
@@ -343,7 +343,7 @@ index 56aec2fd7..11c59110a 100644
  {
  	struct drm_rocket_fini_bo *args = data;
 diff --git a/drivers/accel/rocket/rocket_gem.h b/drivers/accel/rocket/rocket_gem.h
-index b6653b617..c4a4d7a32 100644
+index e1fbbd8cf..d0aee512a 100644
 --- a/drivers/accel/rocket/rocket_gem.h
 +++ b/drivers/accel/rocket/rocket_gem.h
 @@ -23,6 +23,10 @@ int rocket_ioctl_prep_bo(struct drm_device *dev, void *data, struct drm_file *fi

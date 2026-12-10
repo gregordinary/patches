@@ -6,29 +6,33 @@
 # (VDPU381, VDPU2 and VPU981 decode, VEPU580 encode, RGA 2D, rocket NPU, crypto
 # offload).
 #
-# A series is owned by a kernel definition, not a device. It targets 7.3 and later,
-# where the rocket driver carries the job-push and task-array fixes and searches every
-# core slot when a core is removed or a job is scheduled, and the V4L2 core and the
-# VPU981 driver bound the HEVC and AV1 tile counts, so none of those is a patch here,
-# and every entry applies unconditionally. Each list is the
+# A series is owned by a kernel definition, not a device. It targets 7.3.8 and later,
+# where the rocket driver carries the job-push and task-array fixes, searches every
+# core slot when a core is removed or a job is scheduled, numbers its cores by
+# devicetree position and keeps the IOVA allocator in the refcounted `rocket_vm`, and
+# the V4L2 core and the VPU981 driver bound the HEVC and AV1 tile counts, so none of
+# those is a patch here, and every entry applies unconditionally. Each list is the
 # authoritative apply order for one source tree, applied with `git am --3way`; a
 # tree's list may span scopes (the kernel tree interleaves the media-accel,
 # rocket and crypto scopes). Paths are relative to this repo's root.
 
 # Declared intent; the builder's verify-applies gate is the enforcement.
 #
-# The floor is 7.3.4. 7.3 is where the kernel carries the fixes named above, and 7.3.4
-# removes the gen_pool_destroy() call from rkvdec's probe error path, which 044 is
-# written against: 044 restructures that function and no longer deletes the call
-# itself. 060 has a kernel dependency of its own, which that floor covers. Its trailing context is
-# `rk3588-base.dtsi`'s `vdec0` node, written against the `reg` and `reg-names` order
-# the binding declares, which kernels follow from 7.1.5. A kernel that keeps 060 out
-# keeps VEPU580 encode out, so filtering it per-patch would silently ship a different
-# image rather than fail.
+# The floor is 7.3.8, the release that carries the last of the fixes named above. Its
+# rocket driver keeps the IOVA allocator and its lock in `rocket_vm`, the refcounted
+# address space a file, its buffers and its jobs share, and numbers the cores by
+# devicetree position. The rocket block is written against that driver: 083, 085, 086
+# and 088 name `rocket_vm`. 7.3.4 removes the gen_pool_destroy() call from rkvdec's
+# probe error path, which 044 is written against: 044 restructures that function and
+# does not delete the call itself. 060 has a kernel dependency of its own, which that
+# floor covers. Its trailing context is `rk3588-base.dtsi`'s `vdec0` node, written
+# against the `reg` and `reg-names` order the binding declares, which kernels follow
+# from 7.1.5. A kernel that keeps 060 out keeps VEPU580 encode out, so filtering it
+# per-patch would silently ship a different image rather than fail.
 #
 # The ceiling is 7.4 because 7.3 is the newest generation the series has been dry-run
 # against, not because 7.4 is known to break it.
-applies_to_kernel = ">=7.3.4, <7.4"
+applies_to_kernel = ">=7.3.8, <7.4"
 
 # Kernel tree: media-accel first (decode/encode/RGA), then rocket (NPU). Applying
 # in ascending numeric order satisfies the series' dependencies: npu-volt needs
@@ -36,8 +40,8 @@ applies_to_kernel = ">=7.3.4, <7.4"
 # needs uapi-extensible-structs (085) -- 086 appends a field to drm_rocket_job,
 # which is only safe for an older userspace because 085 makes the submit ioctl
 # accept the v1 struct size. Applying 086 without 085 builds a kernel that rejects
-# any userspace declaring the pre-@flags size. The npu-clk and BO-use-after-free
-# patches are the ones that matter; the rest raise the performance ceiling.
+# any userspace declaring the pre-@flags size. The npu-clk patch is the
+# one that matters most; the rest fix defects or raise the performance ceiling.
 #
 # 030, 031 and 041-045 are the rkvdec multi-core stack, and they are one decision
 # taken in two scopes. 041, 042, 044 and 045 are Detlev Casanova's "media: rkvdec:
@@ -340,29 +344,7 @@ applies_to_kernel = ">=7.3.4, <7.4"
 # Not run on hardware. It applies under strict git am, builds warning-clean at W=1, and
 # the defect it fixes was measured on silicon; the fix path itself has not been executed.
 #
-# 095 is Igor Paunovic's core-index fix from linux-rockchip, Cc: stable with a Fixes:
-# tag and not in a released kernel. It changes what core->index means. rocket_job_hw_submit() scales it into the CNA and
-# CORE S_POINTER registers as 0x10000000 * index, which the vendor driver derives from
-# the HARDWARE number of the core; rocket_probe() assigned the bind-order slot. The two
-# agree only while the cores that bind are a prefix of the devicetree's core nodes in
-# devicetree order. Otherwise every task on a mis-numbered core times out at 500 ms, the
-# reset does not help, and the inference returns WRONG OUTPUT -- upstream measured five
-# of the six bind orders doing so. 095 numbers each core by its position among the
-# matching devicetree nodes instead. Every use of core->index in the fully patched tree
-# was audited: six, none indexes rdev->cores[], all six mainline's. Latent for this
-# stack's workflows -- an ordinary boot binds in order, and unbinding the LAST core,
-# which is what the RK3576 recipe does, leaves every remaining slot equal to its
-# position -- and taken because the failure is silent until it is loud and the fix is
-# free.
-#
-# Measured 2026-09-05 on the RK1 at 7.2.0: the rocket patches apply strict, the module
-# builds and binds all three cores, and rocket-userspace's RK3588 gate list is 96/96
-# with the same 22 skips name for name with and without 095. No run drove
-# traffic through mis-numbered cores, so 095's wrong-output claim is upstream's. A full
-# unbind/rebind brings the device back as accel1 while the tests open accel0 by name --
-# every test then SKIPs, which reads like a pass; reload the module first.
-#
-# 097 is Jiaxing Hu's, from the same series, and puts the in-flight job's runtime PM
+# 097 is Jiaxing Hu's, from the RK3576 series, and puts the in-flight job's runtime PM
 # reference back with pm_runtime_put_autosuspend() rather than pm_runtime_put_noidle().
 # A bare put requests nothing, so a core comes out of a timeout at usage_count 0 and
 # still runtime-active: it does not suspend until something else asks, and on a core
@@ -440,7 +422,6 @@ kernel = [
     "rocket/081-rocket-drv-npu-clk.patch",
     "rocket/082-rocket-drv-npu-volt.patch",
     "rocket/083-rocket-drv-iommu-keepattach.patch",
-    "rocket/084-rocket-drv-fix-bo-mm-uaf.patch",
     "rocket/085-rocket-drv-uapi-extensible-structs.patch",
     "rocket/086-rocket-drv-batched-submit.patch",
     "rocket/088-rocket-drv-reset-before-iommu-detach.patch",
@@ -448,7 +429,6 @@ kernel = [
     "rocket/090-rocket-drv-irq-under-job-lock.patch",
     "rocket/091-rocket-drv-irq-sync-before-reset.patch",
     "rocket/093-rocket-drv-ppu-completion.patch",
-    "rocket/095-rocket-drv-core-hw-index.patch",
     "rocket/097-rocket-drv-suspend-after-reset.patch",
     "crypto/kernel/100-dt-bindings-crypto-rockchip-rk356x-rk3588-engine.patch",
     "crypto/kernel/101-crypto-rockchip-rk356x-rk3588-offloader.patch",

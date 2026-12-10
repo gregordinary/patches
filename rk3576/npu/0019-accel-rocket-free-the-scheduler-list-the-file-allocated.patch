@@ -48,11 +48,11 @@ Signed-off-by: gregordinary <33880035+gregordinary@users.noreply.github.com>
  2 files changed, 26 insertions(+), 4 deletions(-)
 
 diff --git a/drivers/accel/rocket/rocket_drv.h b/drivers/accel/rocket/rocket_drv.h
-index 83f062499..a08a91c57 100644
+index 808fd7934..51e90736b 100644
 --- a/drivers/accel/rocket/rocket_drv.h
 +++ b/drivers/accel/rocket/rocket_drv.h
-@@ -39,6 +39,13 @@ struct rocket_file_priv {
- 	struct rocket_iommu_domain *domain;
+@@ -27,6 +27,13 @@ struct rocket_file_priv {
+ 	struct rocket_vm *vm;
  
  	struct drm_sched_entity sched_entity;
 +
@@ -64,12 +64,12 @@ index 83f062499..a08a91c57 100644
 +	struct drm_gpu_scheduler **sched_list;
  };
  
- struct rocket_iommu_domain *rocket_iommu_domain_get(struct rocket_file_priv *rocket_priv);
+ struct rocket_vm *rocket_vm_get(struct rocket_file_priv *rocket_priv);
 diff --git a/drivers/accel/rocket/rocket_job.c b/drivers/accel/rocket/rocket_job.c
-index 38c19b881..ff68d9abe 100644
+index d58d913fe..84ffcc48f 100644
 --- a/drivers/accel/rocket/rocket_job.c
 +++ b/drivers/accel/rocket/rocket_job.c
-@@ -849,11 +849,14 @@ void rocket_job_fini(struct rocket_core *core)
+@@ -836,11 +836,14 @@ void rocket_job_fini(struct rocket_core *core)
  int rocket_job_open(struct rocket_file_priv *rocket_priv)
  {
  	struct rocket_device *rdev = rocket_priv->rdev;
@@ -86,7 +86,7 @@ index 38c19b881..ff68d9abe 100644
  	for (core = 0; core < rdev->num_cores; core++)
  		scheds[core] = &rdev->cores[core].sched;
  
-@@ -861,8 +864,19 @@ int rocket_job_open(struct rocket_file_priv *rocket_priv)
+@@ -848,8 +851,19 @@ int rocket_job_open(struct rocket_file_priv *rocket_priv)
  				    DRM_SCHED_PRIORITY_NORMAL,
  				    scheds,
  				    rdev->num_cores, NULL);
@@ -107,7 +107,7 @@ index 38c19b881..ff68d9abe 100644
  
  	return 0;
  }
-@@ -871,8 +885,9 @@ void rocket_job_close(struct rocket_file_priv *rocket_priv)
+@@ -858,8 +872,9 @@ void rocket_job_close(struct rocket_file_priv *rocket_priv)
  {
  	struct drm_sched_entity *entity = &rocket_priv->sched_entity;
  

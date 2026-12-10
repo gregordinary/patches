@@ -82,13 +82,13 @@ point.
 
 Signed-off-by: gregordinary <33880035+gregordinary@users.noreply.github.com>
 ---
- drivers/accel/rocket/rocket_core.c |  54 ++++++++++++++--
+ drivers/accel/rocket/rocket_core.c |  54 ++++++++++++--
  drivers/accel/rocket/rocket_core.h |  10 +++
- drivers/accel/rocket/rocket_drv.c  | 111 +++++++++++++++++++++++++++++++
+ drivers/accel/rocket/rocket_drv.c  | 111 +++++++++++++++++++++++++++++
  3 files changed, 170 insertions(+), 5 deletions(-)
 
 diff --git a/drivers/accel/rocket/rocket_core.c b/drivers/accel/rocket/rocket_core.c
-index b3b2fa9..ebde9dd 100644
+index b3b2fa9ba..ebde9ddd9 100644
 --- a/drivers/accel/rocket/rocket_core.c
 +++ b/drivers/accel/rocket/rocket_core.c
 @@ -7,6 +7,7 @@
@@ -175,10 +175,10 @@ index b3b2fa9..ebde9dd 100644
  	pm_runtime_enable(dev);
  
 diff --git a/drivers/accel/rocket/rocket_core.h b/drivers/accel/rocket/rocket_core.h
-index f6d7382..1080f3b 100644
+index 6eb975322..c702f527d 100644
 --- a/drivers/accel/rocket/rocket_core.h
 +++ b/drivers/accel/rocket/rocket_core.h
-@@ -39,6 +39,16 @@ struct rocket_core {
+@@ -43,6 +43,16 @@ struct rocket_core {
  	struct clk_bulk_data clks[4];
  	struct reset_control_bulk_data resets[2];
  
@@ -196,7 +196,7 @@ index f6d7382..1080f3b 100644
  
  	struct mutex job_lock;
 diff --git a/drivers/accel/rocket/rocket_drv.c b/drivers/accel/rocket/rocket_drv.c
-index 8bbbce5..3dd6536 100644
+index a27d587ac..85d56d849 100644
 --- a/drivers/accel/rocket/rocket_drv.c
 +++ b/drivers/accel/rocket/rocket_drv.c
 @@ -9,6 +9,7 @@
@@ -245,9 +245,9 @@ index 8bbbce5..3dd6536 100644
 +	"NPU compute clock target in Hz applied in runtime-resume (e.g. 600000000); 0 = stock 200 MHz");
 +
  static void
- rocket_iommu_domain_destroy(struct kref *kref)
+ rocket_vm_destroy(struct kref *kref)
  {
-@@ -246,6 +280,56 @@ static int rocket_device_runtime_resume(struct device *dev)
+@@ -267,6 +301,56 @@ static int rocket_device_runtime_resume(struct device *dev)
  		return err;
  	}
  
@@ -304,7 +304,7 @@ index 8bbbce5..3dd6536 100644
  	return 0;
  }
  
-@@ -260,6 +344,33 @@ static int rocket_device_runtime_suspend(struct device *dev)
+@@ -281,6 +365,33 @@ static int rocket_device_runtime_suspend(struct device *dev)
  	if (!rocket_job_is_idle(&rdev->cores[core]))
  		return -EBUSY;
  

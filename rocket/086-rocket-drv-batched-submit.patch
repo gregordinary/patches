@@ -91,10 +91,10 @@ Signed-off-by: gregordinary <33880035+gregordinary@users.noreply.github.com>
  4 files changed, 121 insertions(+), 3 deletions(-)
 
 diff --git a/drivers/accel/rocket/rocket_drv.c b/drivers/accel/rocket/rocket_drv.c
-index 728e7a0d1..3d978f32a 100644
+index f9de85a19..168b67c3a 100644
 --- a/drivers/accel/rocket/rocket_drv.c
 +++ b/drivers/accel/rocket/rocket_drv.c
-@@ -256,10 +256,15 @@ DEFINE_DRM_ACCEL_FOPS(rocket_accel_driver_fops);
+@@ -233,10 +233,15 @@ DEFINE_DRM_ACCEL_FOPS(rocket_accel_driver_fops);
   *         and drm_rocket_task may be extended, the kernel accepts any size from
   *         the v1 layout upward, and a trailing field this kernel does not know
   *         is refused with -E2BIG rather than silently ignored.
@@ -112,7 +112,7 @@ index 728e7a0d1..3d978f32a 100644
  	.open			= rocket_open,
  	.postclose		= rocket_postclose,
 diff --git a/drivers/accel/rocket/rocket_job.c b/drivers/accel/rocket/rocket_job.c
-index e12bc0829..09cb54dae 100644
+index 585a5fda5..7f6a88de8 100644
 --- a/drivers/accel/rocket/rocket_job.c
 +++ b/drivers/accel/rocket/rocket_job.c
 @@ -11,6 +11,7 @@
@@ -180,7 +180,7 @@ index e12bc0829..09cb54dae 100644
  
  	rocket_pc_writel(core, TASK_DMA_BASE_ADDR, PC_TASK_DMA_BASE_ADDR_DMA_BASE_ADDR(0x0));
 @@ -378,6 +410,17 @@ static struct dma_fence *rocket_job_run(struct drm_sched_job *sched_job)
- 		core->attached_domain = job->domain;
+ 		core->attached_domain = job->vm;
  	}
  
 +	/*
@@ -210,7 +210,7 @@ index e12bc0829..09cb54dae 100644
  			if (core->in_flight_job->next_task_idx < core->in_flight_job->task_count) {
  				rocket_job_hw_submit(core, core->in_flight_job);
  				return;
-@@ -618,6 +667,19 @@ static int rocket_ioctl_submit_job(struct drm_device *dev, struct drm_file *file
+@@ -616,6 +665,19 @@ static int rocket_ioctl_submit_job(struct drm_device *dev, struct drm_file *file
  	if (job->task_count == 0)
  		return -EINVAL;
  
@@ -230,9 +230,9 @@ index e12bc0829..09cb54dae 100644
  	rjob = kzalloc_obj(*rjob);
  	if (!rjob)
  		return -ENOMEM;
-@@ -627,6 +689,13 @@ static int rocket_ioctl_submit_job(struct drm_device *dev, struct drm_file *file
+@@ -625,6 +687,13 @@ static int rocket_ioctl_submit_job(struct drm_device *dev, struct drm_file *file
  	rjob->rdev = rdev;
- 	rjob->domain = rocket_iommu_domain_get(file_priv);
+ 	rjob->vm = rocket_vm_get(file_priv);
  
 +	/*
 +	 * Userspace's per-job chained-submit request. rocket_job_run ANDs this
@@ -245,7 +245,7 @@ index e12bc0829..09cb54dae 100644
  				 &file_priv->sched_entity,
  				 1, NULL, file->client_id);
 diff --git a/drivers/accel/rocket/rocket_job.h b/drivers/accel/rocket/rocket_job.h
-index 4ae00feec..43bee21ba 100644
+index 9373c3d02..02a07270f 100644
 --- a/drivers/accel/rocket/rocket_job.h
 +++ b/drivers/accel/rocket/rocket_job.h
 @@ -30,6 +30,20 @@ struct rocket_job {

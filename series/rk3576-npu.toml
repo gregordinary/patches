@@ -117,15 +117,6 @@
 # replaces, and correct where PC_DONE at that period hands back partial surfaces. See
 # rk3576/npu/README.md for the measurements. 0011 is based on Midgy BALON's RFC v4 5/9.
 #
-# 0014 is ours and is one way an unprivileged caller crashes the kernel through
-# /dev/accel, which is group `render`. It moves the IOVA allocator from rocket_file_priv into
-# the refcounted rocket_iommu_domain: a BO's IOVA node is removed in its GEM free
-# path, which the drm_sched free worker can run after the owning file has closed, so
-# a client that submits and closes without waiting frees the allocator out from under
-# it. It is mainline code that the RK3576 enablement does not touch -- the RK3588
-# series carries the same fix as 084 -- and it is here because this is the series the
-# RK3576 image applies.
-#
 # 0015-0017 are ours and are the submit uAPI. 0015 makes the submit descriptors
 # actually extensible -- the size fields promise forward compatibility that guarding on
 # the kernel's own sizeof() defeats, so it guards on the v1 offsetofend() minimum and
@@ -151,16 +142,12 @@
 # costs time, never correctness. 0016 needs a userspace that emits the chained layout
 # (rocket-userspace, ROCKET_RK3576_BATCH_TASKS); an unflagged job is unaffected by both.
 #
-# 0018 and 0019 are ours and are two more ways an unprivileged caller reaches a kernel
-# defect through /dev/accel, both of them mainline code the RK3588 reaches unchanged.
-# 0018 puts the file's IOMMU domain when CREATE_BO fails: every error path frees the
-# object with drm_gem_shmem_object_free(), which calls drm_gem_shmem_free() directly
-# and so never reaches the .free handler that would drop the reference, leaking one
-# domain per failed create -- and with 0014 that pins the IOVA allocator and every
-# mapping it holds. 0019 frees the scheduler array the file allocated: the entity
-# keeps that pointer only when it has more than one runqueue to choose between, so
-# on a single-core device -- the supported RK3576 configuration -- the close path
-# frees NULL and leaks the array on every open.
+# 0019 is ours and is a kernel defect an unprivileged caller reaches through
+# /dev/accel, which is group `render`, in mainline code the RK3588 reaches unchanged.
+# It frees the scheduler array the file allocated: the entity keeps that pointer only
+# when it has more than one runqueue to choose between, so on a single-core device --
+# the supported RK3576 configuration -- the close path frees NULL and leaks the array
+# on every open.
 #
 # 0021 is ours and closes the last class of job that retires on a deadline rather than on
 # a completion. PC_OPERATION_ENABLE is a per-block bitmap and a pooling program enables
@@ -341,11 +328,13 @@
 # `git am --3way`; paths are relative to this repo's root.
 
 # Declared intent; the builder's verify-applies gate is the enforcement. The floor is
-# 7.3, which carries the IOMMU patches named above and the power-domain driver 0002 is
+# 7.3.8. 7.3 carries the IOMMU patches named above and the power-domain driver 0002 is
 # written against: 7.3 adds a regulator-carrying DOMAIN_M_R macro beside the ones 0002
-# extends. The ceiling is 7.4 because 7.3 is the newest generation the series has been
-# dry-run against.
-applies_to_kernel = ">=7.3, <7.4"
+# extends. 7.3.8 carries the rocket driver the series is written against, which keeps
+# the IOVA allocator in the refcounted `rocket_vm`, puts that reference when CREATE_BO
+# fails, and numbers the cores by devicetree position. The ceiling is 7.4 because 7.3
+# is the newest generation the series has been dry-run against.
+applies_to_kernel = ">=7.3.8, <7.4"
 
 kernel = [
     "rk3576/npu/0001-dt-bindings-npu-rockchip-add-rk3576-rknn-core.patch",
@@ -358,11 +347,9 @@ kernel = [
     "rk3576/npu/0009-accel-rocket-make-the-rk3576-completion-poll-period-tunable.patch",
     "rk3576/npu/0011-accel-rocket-keep-the-iommu-domain-attached-across-jobs.patch",
     "rk3576/npu/0012-accel-rocket-retire-an-rk3576-job-on-the-dpu-completion.patch",
-    "rk3576/npu/0014-accel-rocket-anchor-the-iova-allocator-to-the-iommu-domain.patch",
     "rk3576/npu/0015-accel-rocket-make-the-submit-ioctl-s-uapi-structs-extensible.patch",
     "rk3576/npu/0016-accel-rocket-run-a-job-s-tasks-in-one-hw-kick.patch",
     "rk3576/npu/0017-accel-rocket-let-userspace-name-a-job-s-completion-class.patch",
-    "rk3576/npu/0018-accel-rocket-put-the-iommu-domain-when-create_bo-fails.patch",
     "rk3576/npu/0019-accel-rocket-free-the-scheduler-list-the-file-allocated.patch",
     "rk3576/npu/0021-accel-rocket-retire-an-rk3576-pooling-job-on-the-ppu-s-completion.patch",
     "rk3576/npu/0022-accel-rocket-retire-an-rk3576-job-on-the-hardware-s-own-account-of-the-kick.patch",

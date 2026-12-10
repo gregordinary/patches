@@ -26,11 +26,9 @@ before enabling stall", are in the kernel from 7.3, so none is carried here. The
 | 0009 | accel/rocket: make the RK3576 completion poll period tunable (ours) |
 | 0011 | accel/rocket: keep the IOMMU domain attached across jobs (ours, based on Midgy BALON's RFC v4 5/9) |
 | 0012 | accel/rocket: retire an RK3576 job on the DPU's completion, not on `PC_DONE` (ours) |
-| 0014 | accel/rocket: anchor the IOVA allocator to the IOMMU domain (ours) |
 | 0015 | accel/rocket: make the submit ioctl's uAPI structs extensible (ours) |
 | 0016 | accel/rocket: run a job's tasks in one HW kick (ours) |
 | 0017 | accel/rocket: let userspace name a job's completion class (ours) |
-| 0018 | accel/rocket: put the IOMMU domain when `create_bo` fails (ours) |
 | 0019 | accel/rocket: free the scheduler list the file allocated (ours) |
 | 0021 | accel/rocket: retire an RK3576 pooling job on the PPU's completion (ours) |
 | 0022 | accel/rocket: retire an RK3576 job on the hardware's own account of the kick (ours) |
@@ -352,44 +350,6 @@ failure. His protocol crosses a healthy block with a lowered timeout rather than
 one, which he was careful to say it cannot settle; what it does settle is that the
 RK3588 shows nothing.
 
-## What 0014 fixes: a crash reachable from group `render`
-
-`/dev/accel/accel0` is group `render`, so this is available to any client that may use
-the NPU at all. It is not RK3576-specific -- the code is mainline's and the RK3576
-enablement does not touch it; the RK3588 series carries the same fix as 084. It is here
-because this is the series the RK3576 image applies, and that image does not take the
-RK3588 series.
-
-**0014: the IOVA allocator outlives its owner.** The allocator (`drm_mm` + `mm_lock`)
-lived in `rocket_file_priv` and was torn down in `rocket_postclose()`, but a BO's IOVA
-node is removed in its GEM free path -- and a job's BO references are dropped by the
-`drm_sched` free worker, which can run *after* the owning file has closed. A client
-that submits and closes without waiting therefore removes a node through a freed
-`rocket_file_priv`. Anchoring the allocator to `rocket_iommu_domain` fixes it by
-lifetime: that object is refcounted and held by the file, by every mapped BO and by
-the attached core, so the node removal always runs against a live allocator and the
-takedown runs only once it is provably empty.
-
-Measured on an H96 MAX M9, 16 iterations of open / allocate / submit /
-close-without-waiting: 16 of 16 produced
-
-```
-WARNING: drivers/gpu/drm/drm_mm.c:965 at drm_mm_takedown+0x28/0x38
- rocket_postclose [rocket]
-```
-
-before and 0 of 16 after, on the same kernel with only this patch changed. Left running
-longer, the same client reaches the dereference through the free worker:
-
-```
-Internal error: Oops: 0000000096000004 [#1] SMP
-Workqueue: 27700000.npu drm_sched_free_job_work
-pc : add_hole+0x34/0x15c
-lr : drm_mm_remove_node+0x1e8/0x380
- rocket_gem_bo_free [rocket]
- rocket_job_cleanup [rocket]
-```
-
 ## What 0015, 0016 and 0017 are: the submit uAPI, and two levers over the floor
 
 0009-0012 got the per-submit floor to 439 us and made it correct. 0016 and 0017 attack
@@ -462,24 +422,11 @@ self-chaining: an older kernel does not know the flag and would run a chained la
 down the per-task path. 1.4 and 1.6 are the bumps that add no uAPI -- what each names is
 a bound, which a caller that sizes its programs has no other way to ask about.
 
-## What 0018 and 0019 fix: two leaks
+## What 0019 fixes: a leak on every open
 
-Two more defects on the same footing as 0014 -- mainline code the RK3576 enablement
-does not touch, reachable by any client that may open `/dev/accel/accel0` at all. The
-RK3588 reaches both.
-
-**0018: a failed `CREATE_BO` leaks the file's IOMMU domain.**
-`rocket_ioctl_create_bo()` takes a domain reference as soon as it has an object, and
-each of its four error paths then frees that object with
-`drm_gem_shmem_object_free()`. That helper calls `drm_gem_shmem_free()` directly, so
-it never reaches the object's own `.free` handler -- `rocket_gem_bo_free()`, the only
-place the driver drops that reference. Every failing create therefore leaks one
-`struct rocket_iommu_domain` reference, and the first of the four paths is a plain
-large allocation. With 0014 the cost is larger than one struct: the leaked reference
-keeps the IOVA allocator, its `drm_mm` and every mapping it still holds alive for the
-life of the module. The put goes where the reference is taken rather than in the error
-paths, because `rocket_gem_bo_free()` would also `iommu_unmap()` and
-`drm_mm_remove_node()` a node those paths have either not inserted or already removed.
+`/dev/accel/accel0` is group `render`, so this defect is available to any client that
+may use the NPU at all. It is not RK3576-specific: the code is mainline's, the RK3576
+enablement does not touch it, and the RK3588 reaches it too.
 
 **0019: the scheduler array is freed through a pointer the entity does not keep.**
 `rocket_job_open()` allocates a `num_cores`-entry array and hands it to

@@ -82,7 +82,7 @@ index ebde9ddd9..62a1608f5 100644
  	if (IS_ERR(core->pc_iomem)) {
  		dev_err(dev, "couldn't find PC registers %ld\n", PTR_ERR(core->pc_iomem));
 diff --git a/drivers/accel/rocket/rocket_core.h b/drivers/accel/rocket/rocket_core.h
-index 1080f3b30..10e89621f 100644
+index c702f527d..ab035c313 100644
 --- a/drivers/accel/rocket/rocket_core.h
 +++ b/drivers/accel/rocket/rocket_core.h
 @@ -12,6 +12,8 @@
@@ -94,7 +94,7 @@ index 1080f3b30..10e89621f 100644
  #define rocket_pc_readl(core, reg) \
  	readl((core)->pc_iomem + (REG_PC_##reg))
  #define rocket_pc_writel(core, reg, value) \
-@@ -49,6 +51,15 @@ struct rocket_core {
+@@ -53,6 +55,15 @@ struct rocket_core {
  	 */
  	struct clk *npu_clk;
  
@@ -111,7 +111,7 @@ index 1080f3b30..10e89621f 100644
  
  	struct mutex job_lock;
 diff --git a/drivers/accel/rocket/rocket_drv.c b/drivers/accel/rocket/rocket_drv.c
-index 3dd6536a7..aa1c2d675 100644
+index 85d56d849..4b21a3c3c 100644
 --- a/drivers/accel/rocket/rocket_drv.c
 +++ b/drivers/accel/rocket/rocket_drv.c
 @@ -13,6 +13,7 @@
@@ -177,9 +177,9 @@ index 3dd6536a7..aa1c2d675 100644
 +}
 +
  static void
- rocket_iommu_domain_destroy(struct kref *kref)
+ rocket_vm_destroy(struct kref *kref)
  {
-@@ -293,7 +344,36 @@ static int rocket_device_runtime_resume(struct device *dev)
+@@ -314,7 +365,36 @@ static int rocket_device_runtime_resume(struct device *dev)
  	mutex_lock(&rocket_clk_lock);
  
  	if (rocket_npu_clk_hz) {
@@ -216,7 +216,7 @@ index 3dd6536a7..aa1c2d675 100644
  
  		if (!npu_clk) {
  			dev_warn(dev, "rocket: no \"npu\" clock; cannot apply %lu Hz\n",
-@@ -303,14 +383,20 @@ static int rocket_device_runtime_resume(struct device *dev)
+@@ -324,14 +404,20 @@ static int rocket_device_runtime_resume(struct device *dev)
  
  			if (r) {
  				/*
@@ -243,7 +243,7 @@ index 3dd6536a7..aa1c2d675 100644
  				mutex_unlock(&rocket_clk_lock);
  				clk_bulk_disable_unprepare(ARRAY_SIZE(rdev->cores[core].clks),
  							   rdev->cores[core].clks);
-@@ -363,10 +449,40 @@ static int rocket_device_runtime_suspend(struct device *dev)
+@@ -384,10 +470,40 @@ static int rocket_device_runtime_suspend(struct device *dev)
  		rocket_clk_users--;
  
  	if (rocket_npu_clk_hz) {

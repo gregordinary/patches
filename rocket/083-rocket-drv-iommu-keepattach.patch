@@ -39,7 +39,7 @@ Signed-off-by: gregordinary <33880035+gregordinary@users.noreply.github.com>
  3 files changed, 64 insertions(+), 6 deletions(-)
 
 diff --git a/drivers/accel/rocket/rocket_core.c b/drivers/accel/rocket/rocket_core.c
-index 62a1608f5..0c3992fd7 100644
+index 62a1608f5..e718be2c1 100644
 --- a/drivers/accel/rocket/rocket_core.c
 +++ b/drivers/accel/rocket/rocket_core.c
 @@ -14,6 +14,7 @@
@@ -63,7 +63,7 @@ index 62a1608f5..0c3992fd7 100644
 +
 +	if (core->attached_domain) {
 +		iommu_detach_group(core->attached_domain->domain, core->iommu_group);
-+		rocket_iommu_domain_put(core->attached_domain);
++		rocket_vm_put(core->attached_domain);
 +		core->attached_domain = NULL;
 +	}
  	iommu_group_put(core->iommu_group);
@@ -73,19 +73,19 @@ index 62a1608f5..0c3992fd7 100644
  
  void rocket_core_reset(struct rocket_core *core)
 diff --git a/drivers/accel/rocket/rocket_core.h b/drivers/accel/rocket/rocket_core.h
-index 10e89621f..0abfe2c39 100644
+index ab035c313..c9b5fbe43 100644
 --- a/drivers/accel/rocket/rocket_core.h
 +++ b/drivers/accel/rocket/rocket_core.h
 @@ -29,6 +29,8 @@ struct regulator;
  #define rocket_core_writel(core, reg, value) \
  	writel(value, (core)->core_iomem + (REG_CORE_##reg) - REG_CORE_S_STATUS)
  
-+struct rocket_iommu_domain;
++struct rocket_vm;
 +
  struct rocket_core {
  	struct device *dev;
  	struct rocket_device *rdev;
-@@ -61,6 +63,16 @@ struct rocket_core {
+@@ -65,6 +67,16 @@ struct rocket_core {
  	struct regulator *npu_supply;
  
  	struct iommu_group *iommu_group;
@@ -94,16 +94,16 @@ index 10e89621f..0abfe2c39 100644
 +	 * across jobs from the same context (see rocket_job_run). Invariant:
 +	 * attached_domain holds exactly one reference on the domain iff it is
 +	 * non-NULL -- so every place that clears it must iommu_detach_group() and
-+	 * rocket_iommu_domain_put() together. Mutated only from the drm_sched
++	 * rocket_vm_put() together. Mutated only from the drm_sched
 +	 * single-threaded run/reset path (see the serialization note in
 +	 * rocket_job_run).
 +	 */
-+	struct rocket_iommu_domain *attached_domain;
++	struct rocket_vm *attached_domain;
  
  	struct mutex job_lock;
  	struct rocket_job *in_flight_job;
 diff --git a/drivers/accel/rocket/rocket_job.c b/drivers/accel/rocket/rocket_job.c
-index 3141f210f..0ea405245 100644
+index 278128b81..aceb5ffc5 100644
 --- a/drivers/accel/rocket/rocket_job.c
 +++ b/drivers/accel/rocket/rocket_job.c
 @@ -10,6 +10,7 @@
@@ -118,7 +118,7 @@ index 3141f210f..0ea405245 100644
  	if (ret < 0)
  		goto err_put_fences;
  
--	ret = iommu_attach_group(job->domain->domain, core->iommu_group);
+-	ret = iommu_attach_group(job->vm->domain, core->iommu_group);
 -	if (ret < 0)
 -		goto err_put_pm;
 +	/*
@@ -135,19 +135,19 @@ index 3141f210f..0ea405245 100644
 +	 * execute concurrently, so the swap needs no lock; job_lock is taken
 +	 * below only for in_flight_job, which IS also touched from the IRQ path.
 +	 */
-+	if (core->attached_domain != job->domain) {
++	if (core->attached_domain != job->vm) {
 +		if (core->attached_domain) {
 +			iommu_detach_group(core->attached_domain->domain, core->iommu_group);
-+			rocket_iommu_domain_put(core->attached_domain);
++			rocket_vm_put(core->attached_domain);
 +			core->attached_domain = NULL;
 +		}
 +
-+		ret = iommu_attach_group(job->domain->domain, core->iommu_group);
++		ret = iommu_attach_group(job->vm->domain, core->iommu_group);
 +		if (ret < 0)
 +			goto err_put_pm;
 +
-+		kref_get(&job->domain->kref);
-+		core->attached_domain = job->domain;
++		kref_get(&job->vm->kref);
++		core->attached_domain = job->vm;
 +	}
  
  	scoped_guard(mutex, &core->job_lock) {
@@ -172,7 +172,7 @@ index 3141f210f..0ea405245 100644
 +		 */
 +		if (core->attached_domain) {
 +			iommu_detach_group(core->attached_domain->domain, core->iommu_group);
-+			rocket_iommu_domain_put(core->attached_domain);
++			rocket_vm_put(core->attached_domain);
 +			core->attached_domain = NULL;
 +		}
  

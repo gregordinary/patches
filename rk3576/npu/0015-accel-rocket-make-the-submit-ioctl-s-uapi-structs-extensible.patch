@@ -58,10 +58,7 @@ patch does).
 No ABI change: neither struct grows here, and for today's layouts the v1
 minimum equals the current sizeof.
 
-This is the RK3576 series' port of the rk3588 series' patch 085.  It does
-NOT carry that patch's rocket_iommu_domain_put() NULL guard: Linux 7.2.4
-fixes the same crash at its source by taking the domain reference at job
-construction, so the guard would be dead code here.
+This is the RK3576 series' port of the rk3588 series' patch 085.
 
 Measured on an H96 MAX M9 (RK3576): tests/uapi_selftest_rocket goes from
 13 checks to 19, the six new ones being the v1-minimum acceptance in both
@@ -74,10 +71,10 @@ Signed-off-by: gregordinary <33880035+gregordinary@users.noreply.github.com>
  2 files changed, 63 insertions(+), 17 deletions(-)
 
 diff --git a/drivers/accel/rocket/rocket_drv.c b/drivers/accel/rocket/rocket_drv.c
-index 04946685a..c019d0a30 100644
+index bef84f8e7..f666961e1 100644
 --- a/drivers/accel/rocket/rocket_drv.c
 +++ b/drivers/accel/rocket/rocket_drv.c
-@@ -154,10 +154,18 @@ static const struct drm_ioctl_desc rocket_drm_driver_ioctls[] = {
+@@ -140,10 +140,18 @@ static const struct drm_ioctl_desc rocket_drm_driver_ioctls[] = {
  DEFINE_DRM_ACCEL_FOPS(rocket_accel_driver_fops);
  
  /*
@@ -99,10 +96,10 @@ index 04946685a..c019d0a30 100644
  	.open			= rocket_open,
  	.postclose		= rocket_postclose,
 diff --git a/drivers/accel/rocket/rocket_job.c b/drivers/accel/rocket/rocket_job.c
-index c4935d1bf..1d30507d8 100644
+index 67a1e33d7..c88832802 100644
 --- a/drivers/accel/rocket/rocket_job.c
 +++ b/drivers/accel/rocket/rocket_job.c
-@@ -13,6 +13,8 @@
+@@ -14,6 +14,8 @@
  #include <linux/kref.h>
  #include <linux/platform_device.h>
  #include <linux/pm_runtime.h>
@@ -111,7 +108,7 @@ index c4935d1bf..1d30507d8 100644
  
  #include "rocket_core.h"
  #include "rocket_device.h"
-@@ -67,6 +69,30 @@ static u32 rocket_pc_task_con(struct rocket_core *core, u32 task_number)
+@@ -68,6 +70,30 @@ static u32 rocket_pc_task_con(struct rocket_core *core, u32 task_number)
  	return (PC_TASK_CON_CTRL << core->soc->task_number_bits) | task_number;
  }
  
@@ -142,7 +139,7 @@ index c4935d1bf..1d30507d8 100644
  static struct rocket_job *
  to_rocket_job(struct drm_sched_job *sched_job)
  {
-@@ -110,7 +136,7 @@ rocket_copy_tasks(struct drm_device *dev,
+@@ -111,7 +137,7 @@ rocket_copy_tasks(struct drm_device *dev,
  {
  	int ret = 0;
  
@@ -151,7 +148,7 @@ index c4935d1bf..1d30507d8 100644
  		return -EINVAL;
  
  	rjob->task_count = job->task_count;
-@@ -127,11 +153,12 @@ rocket_copy_tasks(struct drm_device *dev,
+@@ -128,11 +154,12 @@ rocket_copy_tasks(struct drm_device *dev,
  	for (int i = 0; i < rjob->task_count; i++) {
  		struct drm_rocket_task task = {0};
  
@@ -169,7 +166,7 @@ index c4935d1bf..1d30507d8 100644
  			goto fail;
  		}
  
-@@ -843,7 +870,7 @@ int rocket_ioctl_submit(struct drm_device *dev, void *data, struct drm_file *fil
+@@ -820,7 +847,7 @@ int rocket_ioctl_submit(struct drm_device *dev, void *data, struct drm_file *fil
  	if (args->job_count == 0)
  		return 0;
  
@@ -178,7 +175,7 @@ index c4935d1bf..1d30507d8 100644
  		drm_dbg(dev, "job_struct_size field in drm_rocket_submit struct is too small.\n");
  		return -EINVAL;
  	}
-@@ -860,18 +887,29 @@ int rocket_ioctl_submit(struct drm_device *dev, void *data, struct drm_file *fil
+@@ -837,18 +864,29 @@ int rocket_ioctl_submit(struct drm_device *dev, void *data, struct drm_file *fil
  	}
  
  	for (i = 0; i < args->job_count; i++) {

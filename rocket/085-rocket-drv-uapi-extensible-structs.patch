@@ -42,14 +42,6 @@ With both in place, appending a field to drm_rocket_job or drm_rocket_task needs
 no further change here: add the field, leave the v1 guard alone, and old and new
 userspace both keep working in both directions.
 
-While here, fix a latent NULL dereference this makes reachable. A submit that
-fails before rocket_iommu_domain_get() (a bad BO handle, a rejected task) reaches
-rocket_job_cleanup() with job->domain still NULL from the kzalloc, and
-rocket_iommu_domain_put() dereferenced it unconditionally -- a kernel oops any
-client can trigger with one malformed submit. Guard it to no-op on NULL, like
-kfree(). Reporting the per-job error (above) is what first makes this path
-routinely exercised, so the two belong together.
-
 Also declare the interface version. drm_driver leaves .major/.minor unset, so
 stock rocket reports 0.0.0 through DRM_IOCTL_VERSION and userspace has no way to
 ask what the kernel guarantees. Advertise 1.0 to mean exactly the contract above:
@@ -62,37 +54,17 @@ offsetofend(v1 tail) == sizeof(), so the accepted/rejected set is unchanged.
 This is the precondition for any patch that DOES grow them (see the batched-submit
 patch, which adds drm_rocket_job.flags).
 
-Apply on top of the bo-mm-uaf fix.
-
 Signed-off-by: gregordinary <33880035+gregordinary@users.noreply.github.com>
 ---
- drivers/accel/rocket/rocket_drv.c | 23 +++++++++--
+ drivers/accel/rocket/rocket_drv.c | 12 +++++-
  drivers/accel/rocket/rocket_job.c | 67 ++++++++++++++++++++++++-------
- 2 files changed, 73 insertions(+), 17 deletions(-)
+ 2 files changed, 63 insertions(+), 16 deletions(-)
 
 diff --git a/drivers/accel/rocket/rocket_drv.c b/drivers/accel/rocket/rocket_drv.c
-index 0cf785d..728e7a0 100644
+index 4b21a3c3c..f9de85a19 100644
 --- a/drivers/accel/rocket/rocket_drv.c
 +++ b/drivers/accel/rocket/rocket_drv.c
-@@ -167,7 +167,16 @@ rocket_iommu_domain_get(struct rocket_file_priv *rocket_priv)
- void
- rocket_iommu_domain_put(struct rocket_iommu_domain *domain)
- {
--	kref_put(&domain->kref, rocket_iommu_domain_destroy);
-+	/*
-+	 * Tolerate NULL like kfree()/dma_fence_put() do. rocket_job_cleanup()
-+	 * calls this unconditionally, but a job that fails in rocket_ioctl_submit_job
-+	 * before rocket_iommu_domain_get() (a bad BO handle, a rejected task) reaches
-+	 * cleanup with job->domain still NULL from the kzalloc. Without this guard
-+	 * that path dereferences NULL and oopses the kernel -- a crash any client can
-+	 * trigger with one malformed submit.
-+	 */
-+	if (domain)
-+		kref_put(&domain->kref, rocket_iommu_domain_destroy);
- }
- 
- static int
-@@ -239,10 +248,18 @@ static const struct drm_ioctl_desc rocket_drm_driver_ioctls[] = {
+@@ -225,10 +225,18 @@ static const struct drm_ioctl_desc rocket_drm_driver_ioctls[] = {
  DEFINE_DRM_ACCEL_FOPS(rocket_accel_driver_fops);
  
  /*
@@ -114,10 +86,10 @@ index 0cf785d..728e7a0 100644
  	.open			= rocket_open,
  	.postclose		= rocket_postclose,
 diff --git a/drivers/accel/rocket/rocket_job.c b/drivers/accel/rocket/rocket_job.c
-index d01b746..cbc90da 100644
+index aceb5ffc5..585a5fda5 100644
 --- a/drivers/accel/rocket/rocket_job.c
 +++ b/drivers/accel/rocket/rocket_job.c
-@@ -12,6 +12,8 @@
+@@ -13,6 +13,8 @@
  #include <linux/kref.h>
  #include <linux/platform_device.h>
  #include <linux/pm_runtime.h>
@@ -126,7 +98,7 @@ index d01b746..cbc90da 100644
  
  #include "rocket_core.h"
  #include "rocket_device.h"
-@@ -21,6 +23,30 @@
+@@ -22,6 +24,30 @@
  
  #define JOB_TIMEOUT_MS 500
  
@@ -157,7 +129,7 @@ index d01b746..cbc90da 100644
  static struct rocket_job *
  to_rocket_job(struct drm_sched_job *sched_job)
  {
-@@ -64,7 +90,7 @@ rocket_copy_tasks(struct drm_device *dev,
+@@ -65,7 +91,7 @@ rocket_copy_tasks(struct drm_device *dev,
  {
  	int ret = 0;
  
@@ -166,7 +138,7 @@ index d01b746..cbc90da 100644
  		return -EINVAL;
  
  	rjob->task_count = job->task_count;
-@@ -81,11 +107,12 @@ rocket_copy_tasks(struct drm_device *dev,
+@@ -82,11 +108,12 @@ rocket_copy_tasks(struct drm_device *dev,
  	for (int i = 0; i < rjob->task_count; i++) {
  		struct drm_rocket_task task = {0};
  
@@ -184,7 +156,7 @@ index d01b746..cbc90da 100644
  			goto fail;
  		}
  
-@@ -633,7 +660,7 @@ int rocket_ioctl_submit(struct drm_device *dev, void *data, struct drm_file *fil
+@@ -645,7 +672,7 @@ int rocket_ioctl_submit(struct drm_device *dev, void *data, struct drm_file *fil
  	if (args->job_count == 0)
  		return 0;
  
@@ -193,7 +165,7 @@ index d01b746..cbc90da 100644
  		drm_dbg(dev, "job_struct_size field in drm_rocket_submit struct is too small.\n");
  		return -EINVAL;
  	}
-@@ -650,18 +677,30 @@ int rocket_ioctl_submit(struct drm_device *dev, void *data, struct drm_file *fil
+@@ -662,18 +689,30 @@ int rocket_ioctl_submit(struct drm_device *dev, void *data, struct drm_file *fil
  	}
  
  	for (i = 0; i < args->job_count; i++) {
