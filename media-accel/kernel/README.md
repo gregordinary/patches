@@ -29,9 +29,12 @@ series fits together.
 19. `083-rkvdec-bound-sps-rps-tables.patch`
 20. `084-hantro-raise-vpu981-av1-frame-size.patch`
 21. `085-hantro-jpeg-enc-max-frame-size.patch`
+22. `086-rkvdec-hevc-apply-request-controls-first.patch`
+23. `087-rkvdec-hevc-cache-every-short-term-rps-set.patch`
 
 The order is the series' list, not the filename prefixes; the prefixes only make the
-directory read the same way. The gaps between them are deliberate room to slot a patch
+directory read the same way. `086` and `087` are taken by `rk3576-fixes`, after `083`;
+`rk3588-accel` does not list them. The gaps between them are deliberate room to slot a patch
 in without renumbering a committed series.
 
 ## Provenance, and what that implies
@@ -165,6 +168,17 @@ The patches here come from different places, and they age differently:
   and the H1 pair are nine bits each), so 512 is masked to zero rather than clamped.
   8176 is 511 macroblocks and the last size that encodes. The format entry is shared
   across the Rockchip JPEG encoder variants, so the correction reaches all of them.
+- **`086` and `087` — two rkvdec HEVC fixes from an unmerged upstream series.** Daniel
+  Golle's HEVC RPS series v2, patches 1 and 6 of 7 as posted to linux-media. `086`
+  applies a request before the HEVC run looks up its controls: applying it can
+  reallocate a dynamic-array control, so pointers taken before it can point at freed
+  memory, and the slice count and RPS-received state read before it are the previous
+  request's. `087` rebuilds the short-term RPS table whenever any set or the number of
+  sets changes. Without it the driver compares only the first set against a cache that
+  starts zeroed, so a change in a later set leaves the hardware decoding against the old
+  table and a stream whose first set is empty never gets one. `087` is ported onto `083` and
+  sizes its cache by the bound `083` defines, which its message notes. Both apply to the
+  VDPU381 and VDPU383 alike and retire when the series merges.
 
 Anything NPU-shaped lives in the sibling [`../../rocket/`](../../rocket/) scope, which
 has its own dependency notes.

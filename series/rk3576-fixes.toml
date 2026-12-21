@@ -1,49 +1,34 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # series/rk3576-fixes.toml
 #
-# RK3576 kernel-fix series: fixes a mainline 7.3 kernel needs on RK3576
+# RK3576 kernel-fix series: fixes a mainline 7.4 kernel needs on RK3576
 # boards, each written to upstream standards and meant to leave this repo.
-# Referenced by kernels/rk3576-mainline-7.3. The list is the authoritative apply
+# Referenced by kernels/rk3576-mainline-7.4. The list is the authoritative apply
 # order for the kernel tree, applied with `git am --3way`; paths are relative to
 # this repo's root.
 
 # Declared intent; the builder's verify-applies gate is the enforcement. The floor is
-# 7.3 because 100 is written against its pm-domains.c, which adds a regulator-carrying
-# DOMAIN_M_R macro beside the DOMAIN_M_O_R_G one 100 extends. The list carries no
-# per-patch range. The ceiling is 7.4 because 7.3 is the newest generation the series
-# has been dry-run against, not because 7.4 is known to break it.
-applies_to_kernel = ">=7.3, <7.4"
+# 7.4 because 101 relies on 7.4's pm-domains.c, which gives the RK3576 GPU domain a
+# regulator (8b2e3ed31c3d), and 109 is written against 7.4's rkvdec. The list carries
+# no per-patch range. The ceiling is 7.5 because 7.4 is the newest generation the
+# series has been dry-run against, not because 7.5 is known to break it.
+applies_to_kernel = ">=7.4, <7.5"
 
 # Kernel tree: the RK3576 GPU power domain is supplied by an external regulator
-# (vdd_gpu_s0 on the RK806), but -- unlike the RK3588 GPU domain -- it was never
-# flagged as needing one, so the pmdomain core powers the domain without first
-# enabling the rail. A deferred GPU-consumer (panfrost) probe then races the
-# regulator core's disable-unused pass: if the boot-on rail has been torn down,
-# the domain never acks its power-up ("failed to get ack on domain 'gpu'") and
-# panfrost's first register write aborts asynchronously (SError -> panic). 100
-# gives the RK3576 GPU domain a regulator like RK3588's; 101 labels the domain so
-# a board can attach vdd_gpu_s0 with domain-supply (the H96 board DTS does).
-# Upstream-destined; retire from this series once a kernel it targets carries it.
+# (vdd_gpu_s0 on the RK806). The kernel enables a domain's rail before powering it
+# only when the board names the supply with domain-supply on the domain node. Without
+# it, a deferred GPU-consumer (panfrost) probe races the regulator core's
+# disable-unused pass: if the boot-on rail has been torn down, the domain never acks
+# its power-up ("failed to get ack on domain 'gpu'") and panfrost's first register
+# write aborts asynchronously (SError -> panic). 101 labels the domain so a board can
+# attach vdd_gpu_s0 with domain-supply (the H96 board DTS does). Upstream-destined;
+# retire from this series once a kernel it targets carries it.
 #
 # 102 describes the CPU caches, which the SoC dtsi omits entirely -- the kernel
 # reports "cacheinfo: Unable to detect cache hierarchy for CPU 0" and leaves
 # /sys/devices/system/cpu/cpu*/cache empty. The sizes are the TRM's for the two
 # clusters and agree with rk3399-base.dtsi, which carries the same A72 and A53
 # cores. Also upstream-destined.
-#
-# 111 gives the five GPIO controllers gpio0-gpio4 aliases, which rk3576.dtsi lacks
-# and rk3588-base.dtsi and rk356x-base.dtsi carry. The alias is what binds a
-# controller node to its pin bank: rockchip_gpio_probe() looks it up, and a node
-# without one takes the next value of a static counter, so which bank a controller
-# registers as depends on probe order rather than on the node. The bank decides the
-# chip's label and which chip the pin controller writes a pad's output level and
-# input enable through. A probe that defers after taking a number takes another on
-# retry, which lands on a sibling's bank or, past gpio4, on none, and the probe
-# fails. On the H96 MAX M9 the five probe in device-tree order, so the numbers
-# drawn there are right; the aliases make the binding a property of the device
-# tree instead of the probe order. /dev/gpiochipN numbering is registration order
-# either way. It is Alexey Charkov's patch, posted to linux-rockchip and carried as
-# posted, and it retires when a kernel carrying it arrives.
 #
 # 103 makes `rockchip,sai-tx-route` take effect at all. The SAI driver programs
 # SAI_PATH_SEL once from probe, and the value does not survive to the running
@@ -145,19 +130,56 @@ applies_to_kernel = ">=7.3, <7.4"
 # 109 is silent when it works and warns on a warm-up timeout or a non-zero error
 # status, which is what a soak greps for -- and that warning is load-bearing: a
 # job the block never completes leaves it unable to decode either codec for the
-# rest of the power cycle. Both sit last because they touch the same files as 104
-# and 083 and must not disturb their hunks.
+# rest of the power cycle. Both sit after 104 and 083 because they touch the same
+# files and must not disturb their hunks.
+#
+# 086, 112 and 087 are Daniel Golle's, from his HEVC RPS series as posted to
+# linux-media (v2, patches 1, 2 and 6 of 7). 086 applies a request before the HEVC
+# run looks up its controls. Applying it can reallocate a dynamic-array control, so
+# pointers taken before it can point at freed memory, and the slice count and the
+# RPS-received state read before it are the previous request's. 112 completes the
+# controls of a request the VDPU383 refuses for missing RPS controls. Without that
+# the request never completes: the player waits on it for good and
+# MEDIA_REQUEST_IOC_REINIT fails with -EBUSY. 087 rebuilds the short-term RPS table
+# whenever any set or the number of sets changes. The driver compares only the first
+# set against a cache that starts zeroed, so a change in a later set leaves the
+# hardware decoding against the old table, and a stream whose first set is empty
+# never gets one. 087 is ported onto 083 and sizes its cache by the bound 083
+# defines. 086 and 087 are not SoC-specific and sit in media-accel/kernel beside 083.
+# The series' other patches are not carried: 3 adds the VDPU383's refusal to the
+# VDPU381, 4 and 5 bound what 083 bounds, and 7 is the allocation check 083 makes.
+#
+# 113 is Heiko Stuebner's, as posted to linux-rockchip. On arm64 the EFI driver
+# registers its power-off handler whenever firmware reports runtime services, and
+# that handler runs ahead of the RK8xx one. No Rockchip firmware powers the board
+# off, so a board booted through the `efi` loader spins in the final PSCI call
+# instead of cutting power. 113 moves the RK8xx handler ahead of the EFI one. The
+# extlinux boot never registers the EFI handler.
+#
+# 114 and 115 stop the HDMI audio callbacks touching the dw-hdmi-qp controller while
+# its PHY is off. When a display is disabled, or at reboot, with an HDMI audio stream
+# open, ALSA can still run a callback after the DRM path has powered the PHY down,
+# and the register access raises an asynchronous SError that panics the kernel;
+# PipeWire reaches it by closing the HDMI sink. 115 is Frank Zhang's, v9 as posted
+# to dri-devel: it serializes the callbacks with PHY enable and disable under a mutex
+# and treats a zero TMDS rate as a PHY that is off. It returns -EOPNOTSUPP there,
+# which is what 114 (247695b19afc, in drm-misc-next) makes the callbacks return in
+# place of -ENODEV. Both retire when a kernel carries them.
 kernel = [
-    "rk3576/kernel/100-pmdomain-rockchip-rk3576-gpu-regulator.patch",
     "rk3576/kernel/101-arm64-dts-rk3576-gpu-power-domain-label.patch",
     "rk3576/kernel/102-arm64-dts-rk3576-cpu-caches.patch",
-    "rk3576/kernel/111-arm64-dts-rk3576-gpio-aliases.patch",
     "rk3576/kernel/103-asoc-rockchip-sai-reapply-routing-on-resume.patch",
     "rk3576/kernel/104-media-rkvdec-vdpu383-read-cache.patch",
     "rk3576/kernel/105-media-rkvdec-map-rcb-sram-through-dma-api.patch",
     "media-accel/kernel/083-rkvdec-bound-sps-rps-tables.patch",
     "rk3576/kernel/108-media-rkvdec-guard-null-context-in-irq-handler.patch",
     "rk3576/kernel/109-media-rkvdec-vdpu383-powerup-warmup.patch",
+    "media-accel/kernel/086-rkvdec-hevc-apply-request-controls-first.patch",
+    "rk3576/kernel/112-media-rkvdec-vdpu383-complete-refused-hevc-requests.patch",
+    "media-accel/kernel/087-rkvdec-hevc-cache-every-short-term-rps-set.patch",
+    "rk3576/kernel/113-mfd-rk8xx-poweroff-before-efi-power-off.patch",
+    "rk3576/kernel/114-drm-bridge-dw-hdmi-qp-audio-eopnotsupp.patch",
+    "rk3576/kernel/115-drm-bridge-dw-hdmi-qp-serialize-audio-with-phy.patch",
 ]
 
 ffmpeg    = []

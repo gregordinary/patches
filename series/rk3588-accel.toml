@@ -255,9 +255,9 @@ applies_to_kernel = ">=7.3.8, <7.4"
 # the pm_clk list. 081's clock lever is unaffected either way, since it acquires "npu"
 # by name itself, but a driver that holds no handle on the clock it re-rates is one
 # accident away from a real defect and blocks any OPP work. rk3588-base.dtsi names all
-# four clocks on all three cores, so the named lookup cannot fail here. rk3576/npu 0006
-# carries the same four lines for its own SoC; when a kernel arrives with 089 upstream,
-# both copies have to go.
+# four clocks on all three cores, so the named lookup cannot fail here. The kernel
+# carries the change from 7.4 (b2895c80151), and the RK3576 series builds on it there,
+# so 089 retires when this series moves to 7.4.
 #
 # The AV1 decoder's IOMMU is the kernel's own from 7.2 (`iommu: Add verisilicon IOMMU
 # driver`), so this series carries no patch for it. `CONFIG_VSI_IOMMU` is a tristate
@@ -272,9 +272,9 @@ applies_to_kernel = ">=7.3.8, <7.4"
 # completion's zero landing after a submit's one stops a task that has only just
 # started. The threaded handler cannot race itself, so the second writer here is
 # rocket_reset() -- entered from rocket_job_timedout(), which a client reaches through
-# the same unvalidated regcmd IOVA that 088 covers. rk3576/npu 0027 is the same change
-# for that SoC, where the poll work and the interrupt thread make the two writers
-# concurrent outright.
+# the same unvalidated regcmd IOVA that 088 covers. The kernel carries the change from
+# 7.4 (6995680ff5b); on the RK3576 the poll work and the interrupt thread make the two
+# writers concurrent outright.
 #
 # 091 is 090's other half, from the RK3576 series -- Jiaxing Hu's patch, suggested by
 # Igor Paunovic, tracked at its v14 posting. rocket_reset() calls drm_sched_stop(), which stops
@@ -305,7 +305,8 @@ applies_to_kernel = ">=7.3.8, <7.4"
 # and another device's interrupt together wake the threaded handler again after the sync
 # has returned. It does
 # not close the window where a handler has already read in_flight_job -- that is 090's
-# -- and the two are complementary. rk3576/npu 0028 is the same change for that SoC.
+# -- and the two are complementary. The kernel carries the change from 7.4
+# (dce0eba182f).
 
 #
 # 093 arms the interrupt the in-flight job can actually raise. PC_OPERATION_ENABLE is a
@@ -358,8 +359,8 @@ applies_to_kernel = ">=7.3.8, <7.4"
 # not only for the comment it rewrites: 091's synchronize_irq() is what guarantees no
 # threaded handler is still running to touch the core this makes suspendable. The other
 # put in the file, on rocket_job_run()'s failed get_sync(), stays a bare put_noidle(),
-# which unwinds a reference to a device that never resumed. rk3576/npu 0034 is the same
-# change for that SoC.
+# which unwinds a reference to a device that never resumed. The kernel carries the
+# change from 7.4 (36161ff0c00).
 #
 # 100-103 are the crypto scope and are the RK356x/RK3588 second-generation crypto
 # offloader: AES (ECB/CBC/XTS) and SHA-1/256/384/512, MD5 and SM3 over an LLI-based
@@ -532,8 +533,11 @@ kernel = [
 # encoder output and dominates conformance scoring (JCT-VC-HEVC_V1 runs 15/147
 # without the controls). Short term sets are sent in the explicit form: the
 # driver only derives per-set delta POCs and used flags, which the explicit
-# syntax encodes exactly. Both controls are probed like the other optional
-# controls, so drivers without the uAPI are untouched.
+# syntax encodes exactly. use_delta_flag, which that form does not code, is sent
+# set for every entry, as HEVC infers it: left clear, an empty set is an all-zero
+# element equal to the control's default, which the driver reads as no sets sent.
+# Both controls are probed like the other optional controls, so drivers without
+# the uAPI are untouched.
 #
 # 0017-0019 reach the VEPU121 JPEG encoder, a mainline V4L2 stateful M2M device
 # that ffmpeg had no wrapper for in either direction -- which is what kept every

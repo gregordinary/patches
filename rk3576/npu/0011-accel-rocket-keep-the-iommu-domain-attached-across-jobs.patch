@@ -58,7 +58,7 @@ Signed-off-by: gregordinary <33880035+gregordinary@users.noreply.github.com>
  3 files changed, 69 insertions(+), 6 deletions(-)
 
 diff --git a/drivers/accel/rocket/rocket_core.c b/drivers/accel/rocket/rocket_core.c
-index 2540e5e3a..a846a357f 100644
+index cb2086ec5c0..91f71102c45 100644
 --- a/drivers/accel/rocket/rocket_core.c
 +++ b/drivers/accel/rocket/rocket_core.c
 @@ -13,6 +13,7 @@
@@ -92,10 +92,10 @@ index 2540e5e3a..a846a357f 100644
  
  void rocket_core_reset(struct rocket_core *core)
 diff --git a/drivers/accel/rocket/rocket_core.h b/drivers/accel/rocket/rocket_core.h
-index 6a80f36b1..7dfe63e56 100644
+index a97c57b7d8f..4689af5a406 100644
 --- a/drivers/accel/rocket/rocket_core.h
 +++ b/drivers/accel/rocket/rocket_core.h
-@@ -35,6 +35,8 @@
+@@ -45,6 +45,8 @@ enum rocket_clk {
   * completion.  How many power domains a core spans is not here: that is what
   * the DT says, and rocket_core_init() follows it.
   */
@@ -104,7 +104,7 @@ index 6a80f36b1..7dfe63e56 100644
  struct rocket_soc_data {
  	unsigned int num_clks;		/* clk_bulk count: 4 base, 6 with CBUF */
  	unsigned int num_resets;	/* reset_bulk count: 2 base, 1 on RK3576 */
-@@ -60,6 +62,15 @@ struct rocket_core {
+@@ -70,6 +72,15 @@ struct rocket_core {
  	struct reset_control_bulk_data resets[2];
  
  	struct iommu_group *iommu_group;
@@ -121,10 +121,10 @@ index 6a80f36b1..7dfe63e56 100644
  	struct mutex job_lock;
  	struct rocket_job *in_flight_job;
 diff --git a/drivers/accel/rocket/rocket_job.c b/drivers/accel/rocket/rocket_job.c
-index aa3353039..5c3e44379 100644
+index 5815ef5b76a..b5b6175603d 100644
 --- a/drivers/accel/rocket/rocket_job.c
 +++ b/drivers/accel/rocket/rocket_job.c
-@@ -11,6 +11,7 @@
+@@ -12,6 +12,7 @@
  #include <linux/interrupt.h>
  #include <linux/overflow.h>
  #include <linux/iommu.h>
@@ -132,7 +132,7 @@ index aa3353039..5c3e44379 100644
  #include <linux/platform_device.h>
  #include <linux/pm_runtime.h>
  
-@@ -382,9 +383,39 @@ static struct dma_fence *rocket_job_run(struct drm_sched_job *sched_job)
+@@ -410,9 +411,39 @@ static struct dma_fence *rocket_job_run(struct drm_sched_job *sched_job)
  	if (ret < 0)
  		goto err_put_fences;
  
@@ -175,17 +175,17 @@ index aa3353039..5c3e44379 100644
  
  	scoped_guard(mutex, &core->job_lock) {
  		core->in_flight_job = job;
-@@ -459,7 +490,6 @@ static void rocket_job_handle_irq(struct rocket_core *core)
+@@ -492,7 +523,6 @@ static void rocket_job_handle_irq(struct rocket_core *core)
  				return;
  			}
  
--			iommu_detach_group(NULL, iommu_group_get(core->dev));
+-			iommu_detach_group(NULL, core->iommu_group);
  			dma_fence_signal(core->in_flight_job->done_fence);
  			pm_runtime_put_autosuspend(core->dev);
  			core->in_flight_job = NULL;
-@@ -489,7 +519,17 @@ rocket_reset(struct rocket_core *core, struct drm_sched_job *bad)
- 		if (core->in_flight_job)
- 			pm_runtime_put_noidle(core->dev);
+@@ -534,7 +564,17 @@ rocket_reset(struct rocket_core *core, struct drm_sched_job *bad)
+ 	scoped_guard(mutex, &core->job_lock) {
+ 		put_job_ref = core->in_flight_job;
  
 -		iommu_detach_group(NULL, core->iommu_group);
 +		/*

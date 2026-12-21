@@ -25,6 +25,15 @@ form. The driver only derives the per-set delta POCs and used flags
 from the control, which the explicit syntax encodes exactly, so
 re-encoding an inter-predicted set this way loses nothing.
 
+use_delta_flag, which the explicit syntax does not code, is sent as HEVC
+infers it: set for every entry. Left clear, an empty set is an all-zero
+element, which equals the control's default value. The control
+framework then reports the control unchanged, the driver records the SPS
+sets as never received, and VDPU383 refuses every frame of a stream
+whose SPS holds a single empty set. rkvdec also notices a change by
+comparing the first set against a cache that starts zeroed, so when set
+0 is empty it never builds the table at all.
+
 Both controls are probed like the other optional controls and sent
 only when the driver exposes them, so drivers without the uAPI are
 untouched. The control definitions are carried for builds against
@@ -32,11 +41,11 @@ pre-7.2 kernel headers.
 
 Signed-off-by: gregordinary <33880035+gregordinary@users.noreply.github.com>
 ---
- libavcodec/v4l2_request_hevc.c | 136 ++++++++++++++++++++++++++++++++-
- 1 file changed, 133 insertions(+), 3 deletions(-)
+ libavcodec/v4l2_request_hevc.c | 143 ++++++++++++++++++++++++++++++++-
+ 1 file changed, 140 insertions(+), 3 deletions(-)
 
 diff --git a/libavcodec/v4l2_request_hevc.c b/libavcodec/v4l2_request_hevc.c
-index 26cba2c..06cffc5 100644
+index 26cba2c..9788fd2 100644
 --- a/libavcodec/v4l2_request_hevc.c
 +++ b/libavcodec/v4l2_request_hevc.c
 @@ -25,7 +25,38 @@
@@ -99,7 +108,7 @@ index 26cba2c..06cffc5 100644
      bool first_slice;
  } V4L2RequestControlsHEVC;
  
-@@ -361,6 +398,58 @@ static void fill_sps(struct v4l2_ctrl_hevc_sps *ctrl, const HEVCContext *h)
+@@ -361,6 +398,65 @@ static void fill_sps(struct v4l2_ctrl_hevc_sps *ctrl, const HEVCContext *h)
          ctrl->flags |= V4L2_HEVC_SPS_FLAG_STRONG_INTRA_SMOOTHING_ENABLED;
  }
  
@@ -111,6 +120,12 @@ index 26cba2c..06cffc5 100644
 + * driver only derives the per-set delta POCs and used flags from the
 + * control, which the explicit syntax encodes exactly, so re-encoding an
 + * inter-predicted set this way loses nothing.
++ *
++ * use_delta_flag is not coded for an explicit set, and HEVC infers it as 1
++ * for every entry, so all 16 entry bits are set. That also keeps an empty
++ * set from being an all-zero element: one equals the control's default
++ * value, so the control framework reports no change and the driver treats
++ * the SPS sets as never sent.
 + */
 +static void fill_sps_rps(V4L2RequestControlsHEVC *controls, const HEVCContext *h)
 +{
@@ -129,6 +144,7 @@ index 26cba2c..06cffc5 100644
 +            .num_negative_pics = num_negative,
 +            .num_positive_pics = num_positive,
 +            .used_by_curr_pic = rps->used,
++            .use_delta_flag = 0xffff,
 +        };
 +
 +        prev = 0;
@@ -158,7 +174,7 @@ index 26cba2c..06cffc5 100644
  static int v4l2_request_hevc_start_frame(AVCodecContext *avctx,
                                           av_unused const AVBufferRef *buf_ref,
                                           av_unused const uint8_t *buffer,
-@@ -381,6 +470,9 @@ static int v4l2_request_hevc_start_frame(AVCodecContext *avctx,
+@@ -381,6 +477,9 @@ static int v4l2_request_hevc_start_frame(AVCodecContext *avctx,
      fill_sps(&controls->sps, h);
      fill_decode_params(&controls->decode_params, h);
  
@@ -168,7 +184,7 @@ index 26cba2c..06cffc5 100644
      if (ctx->has_scaling_matrix) {
          const ScalingList *sl = pps->scaling_list_data_present_flag ?
                                  &pps->scaling_list :
-@@ -556,6 +648,24 @@ static int v4l2_request_hevc_queue_decode(AVCodecContext *avctx, bool last_slice
+@@ -556,6 +655,24 @@ static int v4l2_request_hevc_queue_decode(AVCodecContext *avctx, bool last_slice
          };
      }
  
@@ -193,7 +209,7 @@ index 26cba2c..06cffc5 100644
      if (ctx->decode_mode == V4L2_STATELESS_HEVC_DECODE_MODE_SLICE_BASED)
          return ff_v4l2_request_decode_slice(avctx, &controls->pic, control, count,
                                              controls->first_slice, last_slice);
-@@ -652,6 +762,12 @@ static int v4l2_request_hevc_post_frames_ctx(AVCodecContext *avctx)
+@@ -652,6 +769,12 @@ static int v4l2_request_hevc_post_frames_ctx(AVCodecContext *avctx)
      struct v4l2_query_ext_ctrl slice_params = {
          .id = V4L2_CID_STATELESS_HEVC_SLICE_PARAMS,
      };
@@ -206,7 +222,7 @@ index 26cba2c..06cffc5 100644
  
      ctx->decode_mode = ff_v4l2_request_query_control_default_value(avctx,
                                          V4L2_CID_STATELESS_HEVC_DECODE_MODE);
-@@ -692,10 +808,24 @@ static int v4l2_request_hevc_post_frames_ctx(AVCodecContext *avctx)
+@@ -692,10 +815,24 @@ static int v4l2_request_hevc_post_frames_ctx(AVCodecContext *avctx)
      else
          ctx->max_slice_params = 0;
  

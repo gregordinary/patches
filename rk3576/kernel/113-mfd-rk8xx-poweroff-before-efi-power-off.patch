@@ -1,0 +1,63 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Heiko Stuebner <heiko@sntech.de>
+Date: Sun, 13 Dec 2026 20:02:40 +0100
+Subject: [PATCH] mfd: rk8xx: Move the poweroff handler before efi_power_off
+
+The RK8xx PMICs are specific to Rockchip platform designs and Rockchip
+platforms released so far do not provide firmware-based poweroff
+functionality in trusted-firmware-a or any other firmware-parts.
+
+On ARM64 platforms the EFI driver will always register its power-off
+handler if firmware simply reports that efi_runtime_services are
+available. Having basic EFI support i.e. from U-Boot helps of course
+for things like booting generic images.
+
+So with the current status, if EFI is enabled in U-Boot, efi_power_off
+will run before the rk8xx-based power-off, preventing actual power-off
+and instead the system will just spin in the final empty psci_power_off
+call to TF-A.
+
+In commit d40908f2621e ("efi: Fix efi_power_off() not being run before
+acpi_power_off() when necessary") the EFI firmware-driver already solved
+a similar problem with acpi-power-off and simply set the EFI poweroff
+handler to SYS_OFF_PRIO_FIRMWARE + 1 .
+
+So while not the most classy solution, use the same mechanism to move
+in front of efi_power_off, by setting the rk8xx priority to
+SYS_OFF_PRIO_FIRMWARE + 2 .
+
+The rk8xx poweroff handler is conditional on the system-power-controller
+property and if set we can be very certain that "we" are supposed to be
+in control of the system power-off.
+
+If future firmware variants want to do power-off-handling themself, we
+should simply expect that the devicetree handed to the kernel does not
+contain the system-power-controller property.
+
+Fixes: 128115b520c6 ("mfd: rk8xx: Register poweroff handler in atomic phase")
+Cc: stable@vger.kernel.org
+Cc: regressions@lists.linux.dev
+Closes: https://lore.kernel.org/regressions/065715c1d0a40709680e50b84bb62803a34da4fb.camel@yahoo.com/
+Signed-off-by: Heiko Stuebner <heiko@sntech.de>
+Tested-by: Sally Haj <sallysocial-int@yahoo.com>
+Reviewed-by: Sebastian Reichel <sebastian.reichel@collabora.com>
+---
+ drivers/mfd/rk8xx-core.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/mfd/rk8xx-core.c b/drivers/mfd/rk8xx-core.c
+index 058cd4ed671..5c2af8ddf97 100644
+--- a/drivers/mfd/rk8xx-core.c
++++ b/drivers/mfd/rk8xx-core.c
+@@ -875,7 +875,7 @@ int rk8xx_probe(struct device *dev, int variant, unsigned int irq, struct regmap
+ 	if (device_property_read_bool(dev, "system-power-controller") ||
+ 	    device_property_read_bool(dev, "rockchip,system-power-controller")) {
+ 		ret = devm_register_sys_off_handler(dev,
+-				    SYS_OFF_MODE_POWER_OFF, SYS_OFF_PRIO_HIGH,
++				    SYS_OFF_MODE_POWER_OFF, SYS_OFF_PRIO_FIRMWARE + 2,
+ 				    &rk808_power_off, rk808);
+ 		if (ret)
+ 			return dev_err_probe(dev, ret,
+-- 
+2.43.0
+

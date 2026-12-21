@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: gregordinary <33880035+gregordinary@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 23:41:25 -0500
+Subject: [PATCH] accel/rocket: clear the polled completion bits when resetting
+ a core
+
+rocket_reset() masks the block and clears its raw interrupt status
+before it waits for a running handler, so that an active core cannot
+signal a completion after the reset. The status it clears is the
+interrupt set, 0x1ffff.
+
+On a SoC whose completion is polled, that is not the set the completion
+path clears. The poll reads PC_DONE_0/1 out of INTERRUPT_RAW_STATUS,
+and rocket_job_handle_irq() clears those two bits along with the rest.
+A PC_DONE the abandoned job raised therefore survives the reset, and
+the next job's first poll tick reads it as that job's own completion.
+
+Clear the same set in both places.
+
+Signed-off-by: gregordinary <33880035+gregordinary@users.noreply.github.com>
+---
+ drivers/accel/rocket/rocket_job.c | 14 +++++++++++++-
+ 1 file changed, 13 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/accel/rocket/rocket_job.c b/drivers/accel/rocket/rocket_job.c
+index 9cdf6de9fc7..e8409be5c39 100644
+--- a/drivers/accel/rocket/rocket_job.c
++++ b/drivers/accel/rocket/rocket_job.c
+@@ -798,8 +798,20 @@ rocket_reset(struct rocket_core *core, struct drm_sched_job *bad)
+ 
+ 	scoped_guard(mutex, &core->job_lock) {
+ 		if (pm_runtime_get_if_active(core->dev) > 0) {
++			u32 clear = 0x1ffff;
++
++			/*
++			 * A polled completion is read out of INTERRUPT_RAW_STATUS,
++			 * so a PC_DONE left standing across the reset is one the
++			 * next job's first poll tick reads as its own. Clear the
++			 * set the completion path clears.
++			 */
++			if (core->soc->poll_completion)
++				clear |= PC_INTERRUPT_MASK_RK3576_PC_DONE_0 |
++					 PC_INTERRUPT_MASK_RK3576_PC_DONE_1;
++
+ 			rocket_pc_writel(core, INTERRUPT_MASK, 0x0);
+-			rocket_pc_writel(core, INTERRUPT_CLEAR, 0x1ffff);
++			rocket_pc_writel(core, INTERRUPT_CLEAR, clear);
+ 			pm_runtime_put_autosuspend(core->dev);
+ 		}
+ 	}
+-- 
+2.43.0
+

@@ -15,15 +15,16 @@
 # real silicon, including multi-task row-windowed programs submitted with no gap
 # between tasks.
 #
-# 0001-0003, 0006, 0007, 0028, 0031, 0032, 0034 and 0035 come from the linux-rockchip
-# series "accel/rocket: RK3576 NPU (RKNN) enablement" (Jiaxing Hu), tracked at its v14
-# posting (patchwork series 1172991); everything else is ours. 0001, 0003, 0031, 0032
-# and 0035 are verbatim; 0002, 0006, 0007 and 0028 carry local changes, each noted in the
-# patch, and 0034 is upstream's change on the context 0011 leaves. 0011 is based on Midgy
+# 0001, 0003, 0006, 0007, 0031, 0032 and 0035 come from the linux-rockchip series
+# "accel/rocket: RK3576 NPU (RKNN) enablement" (Jiaxing Hu), tracked at its v14 posting
+# (patchwork series 1172991). 0002 and 0036 are that series' two power-domain patches as
+# Ulf Hansson queued them in the pmdomain tree for 7.5 (18cf7c17d7eb, 27d7e7b8210f),
+# carried as cherry-picks. Everything else is ours. 0001, 0002, 0031, 0032 and 0035 are
+# verbatim; 0003 is rebased onto 7.4's pm-domains.c with no change of its own; 0006,
+# 0007 and 0036 carry local changes, each noted in the patch. 0011 is based on Midgy
 # BALON's RFC v4 5/9 and 0024 on the poll sequence fix in Jiaxing Hu's RFC v4 4/6, and
-# each credits its source. 0027 makes the same change as the series' 02/15. 0035 is listed
-# ahead of 0007 because upstream orders the two that way: the domain clocks and resets,
-# then the nodes.
+# each credits its source. 0035 is listed ahead of 0007 because upstream orders the two
+# that way: the domain clocks and resets, then the nodes.
 #
 # 0001 widens the binding to describe the RK3576 node and pins the exact shape per
 # compatible in an allOf, which is what makes a one-domain RK3576 core a dtbs_check
@@ -32,20 +33,22 @@
 # three, because the driver reads the DPU's own completion, and that is our 0033 --
 # kept separate so the carried patch stays the reviewed one.
 #
-# 0002 is rebased over rk3576-fixes. That series and this one both extend
-# pm-domains.c's DOMAIN_RK3576 macro and table -- one adds a regulator argument for
-# the GPU, the other a delay -- and the resolver always orders rk3576-fixes first (a
-# SoC-wide kernel series) and rk3576-npu second (a board-opt-in device series), so the
-# merged macro takes both. Because the regulator is already an argument here, the
-# DOMAIN_RK3576_R spelling the upstream patch adds for RK3576_PD_NPU is not needed and
-# that domain passes its argument directly. Re-derive it the same way on a future
-# re-sync. 0002 also renames DOMAIN_M_O_R_G to DOMAIN_M_O_R_G_W, following upstream, so
-# that the merged macro is signature-identical to theirs.
+# 0002 marks RK3576_PD_NPU as needing a regulator, so a board that names the NPU rail
+# with domain-supply on the pd_npu node has the rail switched with the domain. It relies
+# on 7.4 switching the subdomains of such a domain off at probe (45877776275): without
+# that, a board that leaves the NPU disabled hangs when the unused rail is turned off.
+# 0036 gives a domain a settle delay between releasing its idle request and restoring
+# its QoS, because a QoS restore before the domain has settled can raise an SError on
+# the first power-on after a cold boot. Upstream sets 15 us on NPUTOP and VOP and none
+# on NPU0 and NPU1. 0036 keeps 15 us on NPU0 and NPU1 as well: 0003 cycles each core
+# domain's bus-interface reset on power-on, and the settle is what separates that
+# reset's deassert from the QoS writes. When 7.5 arrives with both, 0036 reduces to
+# that one change.
 #
 # 0003 takes the domain's one reset -- the binding allows one, which is what 0035 gives
 # each NPU core domain -- with dev_err_probe(), so a reset controller that has not
 # probed yet defers quietly instead of logging a failure. It pulses the reset before
-# 0002's settle delay rather than after, so the 15 us sits between the deassert and the
+# 0036's settle delay rather than after, so the 15 us sits between the deassert and the
 # QoS writes rockchip_pmu_restore_qos() makes through the bus interface that reset
 # covers. And it clears the pointer under pmu->mutex before it puts the reset, the same
 # protection num_clks has: rockchip_pm_domain_cleanup() runs on the probe error path,
@@ -90,7 +93,7 @@
 # is board-specific, and the H96 wires its own in its device `.dts`.
 #
 # One consequence to know before wiring a board: RK3576_PD_NPU carries
-# need_regulator, so a board that describes the NPU rail with domain-supply on the
+# need_regulator (0002), so a board that describes the NPU rail with domain-supply on the
 # pd_npu node (0007 labels it) has that rail enabled before the domain powers and
 # disabled after. Such a board leaves regulator-always-on off the rail: with it the rail
 # stays up whatever the domain does, which is not the arrangement upstream tested. A
@@ -141,13 +144,6 @@
 # advisory -- a completion that does arrive still retires the job -- so a wrong hint
 # costs time, never correctness. 0016 needs a userspace that emits the chained layout
 # (rocket-userspace, ROCKET_RK3576_BATCH_TASKS); an unflagged job is unaffected by both.
-#
-# 0019 is ours and is a kernel defect an unprivileged caller reaches through
-# /dev/accel, which is group `render`, in mainline code the RK3588 reaches unchanged.
-# It frees the scheduler array the file allocated: the entity keeps that pointer only
-# when it has more than one runqueue to choose between, so on a single-core device --
-# the supported RK3576 configuration -- the close path frees NULL and leaks the array
-# on every open.
 #
 # 0021 is ours and closes the last class of job that retires on a deadline rather than on
 # a completion. PC_OPERATION_ENABLE is a per-block bitmap and a pooling program enables
@@ -230,44 +226,18 @@
 # exists because a caller that sizes its programs has no other way to tell an older kernel,
 # where the failure is silent and looks like a capacity bound.
 #
-# 0026-0030 are five ways the driver's own bookkeeping is wrong rather than five ways
-# the hardware is. 0028 is Jiaxing Hu's (v14 03/15, suggested by Igor Paunovic) and
-# the other four are ours. 0026 resets with soc->num_resets, the count the
+# 0026, 0028, 0029 and 0030 are four ways the driver's own bookkeeping is wrong rather
+# than four ways the hardware is. 0026 resets with soc->num_resets, the count the
 # resets were acquired with, instead of ARRAY_SIZE: on this SoC that walked an entry
 # nothing asked for, which the reset core absorbs as a no-op against a NULL rstc and
 # which stops being harmless once 0003 and 0035 make srst_h a line the power domain
-# drives. 0027 takes rocket_job_handle_irq()'s two register writes under job_lock.
-# rocket_job_hw_submit() writes OPERATION_ENABLE from inside that lock, so a
-# completion's zero landing after a submit's one stops a task that has only just
-# started; here the two writers are genuinely concurrent contexts, the poll work and
-# the shared interrupt thread, and either can be inside hw_submit while the other is
-# between its writes. 0028 is 0027's other half. rocket_reset() calls drm_sched_stop(),
-# which returns without waiting for a threaded handler that is already running, so the
-# comment that followed it -- "Remaining interrupts have been handled" -- stated an
-# assumption rather than something the code arranged, and a handler mid-flight keeps
-# running against a core the reset is about to put through rocket_core_reset() and
-# against an in_flight_job the reset has already dropped. The synchronize_irq() goes
-# between the stop and the job_lock guard, because after 0027 the handler holds that
-# lock for its whole body and waiting for it from inside the guard would deadlock
-# rather than fence anything. The poll work is already fenced above by
-# cancel_work_sync(), so what this closes is the shared interrupt thread the RK3576
-# still takes for the DMA-error bits. Ahead of the wait it clears INTERRUPT_MASK, since
-# waiting alone fences the handler that is running and not the interrupt the hardware is
-# still entitled to raise: hw_submit() arms the mask on every submit -- the DMA-error
-# pair here -- and only the hardirq clears it, so on an ordinary timeout it is still
-# live. Beside it goes INTERRUPT_CLEAR, the same set the completion path clears -- with
-# PC_DONE_0/1 where the completion is polled, which is here -- because masking ends
-# nothing already raised and 0025 reads those raw bits to decide the writing block has
-# finished: a bit left standing across a reset is a completion the next job's first poll
-# tick can read as its own, which 0024's sequence number does not cover because it
-# fences a stale work item and not a stale register. Both writes are the function's
-# first register accesses and the function holds no runtime PM reference of its own, so
-# they go under pm_runtime_get_if_active(), which holds one rather than sampling it;
-# with the domain down a register access takes an async SError on this part. It is
-# tested > 0 and not != 0: that helper tests power.disable_depth before
-# power.runtime_status, so -EINVAL masks a suspended device rather than excluding one,
-# and this driver makes that state in both pm_runtime_force_suspend() and
-# rocket_core_fini(). rocket/091 is the same change for the RK3588.
+# drives. 0028 clears the polled completion bits when a core is reset. rocket_reset()
+# masks the block and clears its interrupt set before it waits for a running handler,
+# but on this SoC the completion path clears PC_DONE_0/1 as well, because the poll reads
+# INTERRUPT_RAW_STATUS and 0025 reads it to decide the writing block has finished. A bit
+# left standing across a reset is a completion the next job's first poll tick can read
+# as its own, which 0024's sequence number does not cover because it fences a stale work
+# item and not a stale register. 0028 clears the same set in both places.
 # 0029 stops the poll writing registers with nothing in flight.
 # An interrupt has a level-triggered condition that INTERRUPT_CLEAR ends, so it must
 # write whatever the state; the poll sampled a status register and has nothing to
@@ -281,18 +251,6 @@
 # in flight can no longer re-arm it from behind the cancel. The flag is cleared in
 # rocket_job_init(), because struct rocket_core outlives an unbind whenever another
 # core stays bound and a rebinding core would otherwise never retire again.
-#
-# 0034 lets a core suspend after a reset. rocket_reset() put the in-flight job's
-# runtime PM reference back with pm_runtime_put_noidle(), a bare decrement that
-# requests nothing, so a core came out of a timeout at usage_count 0 but still
-# runtime-active and did not suspend until something else asked. On this SoC that is
-# the difference between a working NPU and a dead one: the power domain does its work
-# on power-on -- the BIU reset cycle 0003 adds -- and a core that never suspends never
-# powers up again to get it, so the IOMMU stops answering and the next job comes back
-# as the output zero point with MMU_DTE_ADDR complaints. Upstream measured 0 of 128
-# channels against 128 of 128 on one boot with that single line as the variable. The
-# put in rocket_job_run()'s failed get_sync() stays bare, because it unwinds a
-# reference to a device that never resumed.
 #
 # 0031-0033 are the schema for what 0003, 0007 and the completion path describe, and
 # they are last only because Documentation/ has no apply-order dependency on anything.
@@ -328,17 +286,18 @@
 # `git am --3way`; paths are relative to this repo's root.
 
 # Declared intent; the builder's verify-applies gate is the enforcement. The floor is
-# 7.3.8. 7.3 carries the IOMMU patches named above and the power-domain driver 0002 is
-# written against: 7.3 adds a regulator-carrying DOMAIN_M_R macro beside the ones 0002
-# extends. 7.3.8 carries the rocket driver the series is written against, which keeps
-# the IOVA allocator in the refcounted `rocket_vm`, puts that reference when CREATE_BO
-# fails, and numbers the cores by devicetree position. The ceiling is 7.4 because 7.3
-# is the newest generation the series has been dry-run against.
-applies_to_kernel = ">=7.3.8, <7.4"
+# 7.4. 0002 relies on 7.4's pm-domains.c, which switches the subdomains of a regulator
+# domain off at probe and spells DOMAIN_RK3576_R, and 0003 and 0036 are written against
+# it. 0006 is written against 7.4's rocket driver, which requests the core clocks by
+# name from a clock enum 0006 extends, and 0028 against the reset path 7.4 gives it: the
+# mask, the interrupt clear and the wait for a running handler. The ceiling is 7.5
+# because 7.4 is the newest generation the series has been dry-run against.
+applies_to_kernel = ">=7.4, <7.5"
 
 kernel = [
     "rk3576/npu/0001-dt-bindings-npu-rockchip-add-rk3576-rknn-core.patch",
-    "rk3576/npu/0002-pmdomain-rockchip-add-optional-power-on-settle-delay.patch",
+    "rk3576/npu/0002-pmdomain-rockchip-manage-the-rk3576-npu-domain-supply.patch",
+    "rk3576/npu/0036-pmdomain-rockchip-settle-rk3576-nputop-and-vop-after-power-on.patch",
     "rk3576/npu/0003-pmdomain-rockchip-cycle-an-optional-power-domain-reset-on-power-on.patch",
     "rk3576/npu/0006-accel-rocket-add-rk3576-npu-support.patch",
     "rk3576/npu/0035-arm64-dts-rockchip-add-npu-core-domain-clocks-and-resets-to-rk3576.patch",
@@ -350,21 +309,18 @@ kernel = [
     "rk3576/npu/0015-accel-rocket-make-the-submit-ioctl-s-uapi-structs-extensible.patch",
     "rk3576/npu/0016-accel-rocket-run-a-job-s-tasks-in-one-hw-kick.patch",
     "rk3576/npu/0017-accel-rocket-let-userspace-name-a-job-s-completion-class.patch",
-    "rk3576/npu/0019-accel-rocket-free-the-scheduler-list-the-file-allocated.patch",
     "rk3576/npu/0021-accel-rocket-retire-an-rk3576-pooling-job-on-the-ppu-s-completion.patch",
     "rk3576/npu/0022-accel-rocket-retire-an-rk3576-job-on-the-hardware-s-own-account-of-the-kick.patch",
     "rk3576/npu/0023-accel-rocket-do-cache-maintenance-over-named-ranges-of-a-bo.patch",
     "rk3576/npu/0024-accel-rocket-do-not-let-a-stale-poll-retire-the-next-job.patch",
     "rk3576/npu/0025-accel-rocket-wait-for-the-writing-block-not-for-a-deadline.patch",
     "rk3576/npu/0026-accel-rocket-reset-the-cores-this-soc-acquired.patch",
-    "rk3576/npu/0027-accel-rocket-stop-the-block-under-the-job-lock.patch",
-    "rk3576/npu/0028-accel-rocket-wait-for-a-running-irq-handler-before-resetting-a-core.patch",
+    "rk3576/npu/0028-accel-rocket-clear-the-polled-completion-bits-when-resetting-a-core.patch",
     "rk3576/npu/0029-accel-rocket-do-not-touch-a-gated-core-from-an-idle-poll.patch",
     "rk3576/npu/0030-accel-rocket-sequence-the-completion-poll-against-scheduler-teardown.patch",
     "rk3576/npu/0031-dt-bindings-power-rockchip-allow-resets-in-a-power-domain-node.patch",
     "rk3576/npu/0032-dt-bindings-iommu-rockchip-describe-the-rk3576-npu-mmu.patch",
     "rk3576/npu/0033-dt-bindings-npu-rockchip-describe-the-rk3576-dpu-register-banks.patch",
-    "rk3576/npu/0034-accel-rocket-let-the-core-suspend-after-a-reset.patch",
 ]
 
 ffmpeg    = []

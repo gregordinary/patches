@@ -192,10 +192,16 @@ failures — JCT-VC-HEVC_V1 on RK3588 runs 15/147 without the controls.
 Each short term set is sent in the explicit (non inter-set-predicted) form:
 the driver only derives the per-set delta POCs and used flags from the
 control, which the explicit syntax encodes exactly, so re-encoding an
-inter-predicted set loses nothing. Both controls are probed like the other
-optional controls and sent only when the driver exposes them, and their
-definitions are carried in the file for builds against pre-7.2 kernel
-headers.
+inter-predicted set loses nothing. `use_delta_flag`, which the explicit
+syntax does not code, is sent as HEVC infers it, set for every entry. Left
+clear, an empty set is an all-zero element equal to the control's default
+value, so the control framework reports no change and the driver treats the
+SPS sets as never sent: the VDPU383 then refuses every frame of a stream
+whose SPS holds a single empty set, and rkvdec, which notices a change by
+comparing the first set against a zeroed cache, never builds the table when
+set 0 is empty. Both controls are probed like the other optional controls
+and sent only when the driver exposes them, and their definitions are
+carried in the file for builds against pre-7.2 kernel headers.
 
 ## Provenance
 

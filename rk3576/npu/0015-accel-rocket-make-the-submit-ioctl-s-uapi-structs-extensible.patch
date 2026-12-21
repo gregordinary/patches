@@ -71,10 +71,10 @@ Signed-off-by: gregordinary <33880035+gregordinary@users.noreply.github.com>
  2 files changed, 63 insertions(+), 17 deletions(-)
 
 diff --git a/drivers/accel/rocket/rocket_drv.c b/drivers/accel/rocket/rocket_drv.c
-index bef84f8e7..f666961e1 100644
+index 067f882bc38..b97b44060ef 100644
 --- a/drivers/accel/rocket/rocket_drv.c
 +++ b/drivers/accel/rocket/rocket_drv.c
-@@ -140,10 +140,18 @@ static const struct drm_ioctl_desc rocket_drm_driver_ioctls[] = {
+@@ -141,10 +141,18 @@ static const struct drm_ioctl_desc rocket_drm_driver_ioctls[] = {
  DEFINE_DRM_ACCEL_FOPS(rocket_accel_driver_fops);
  
  /*
@@ -96,10 +96,10 @@ index bef84f8e7..f666961e1 100644
  	.open			= rocket_open,
  	.postclose		= rocket_postclose,
 diff --git a/drivers/accel/rocket/rocket_job.c b/drivers/accel/rocket/rocket_job.c
-index 67a1e33d7..c88832802 100644
+index 38dca871343..f518feb7277 100644
 --- a/drivers/accel/rocket/rocket_job.c
 +++ b/drivers/accel/rocket/rocket_job.c
-@@ -14,6 +14,8 @@
+@@ -15,6 +15,8 @@
  #include <linux/kref.h>
  #include <linux/platform_device.h>
  #include <linux/pm_runtime.h>
@@ -108,7 +108,7 @@ index 67a1e33d7..c88832802 100644
  
  #include "rocket_core.h"
  #include "rocket_device.h"
-@@ -68,6 +70,30 @@ static u32 rocket_pc_task_con(struct rocket_core *core, u32 task_number)
+@@ -78,6 +80,30 @@ static u32 rocket_pc_task_con(struct rocket_core *core, u32 task_number)
  	return (PC_TASK_CON_CTRL << core->soc->task_number_bits) | task_number;
  }
  
@@ -139,7 +139,7 @@ index 67a1e33d7..c88832802 100644
  static struct rocket_job *
  to_rocket_job(struct drm_sched_job *sched_job)
  {
-@@ -111,7 +137,7 @@ rocket_copy_tasks(struct drm_device *dev,
+@@ -121,7 +147,7 @@ rocket_copy_tasks(struct drm_device *dev,
  {
  	int ret = 0;
  
@@ -148,8 +148,8 @@ index 67a1e33d7..c88832802 100644
  		return -EINVAL;
  
  	rjob->task_count = job->task_count;
-@@ -128,11 +154,12 @@ rocket_copy_tasks(struct drm_device *dev,
- 	for (int i = 0; i < rjob->task_count; i++) {
+@@ -138,11 +164,12 @@ rocket_copy_tasks(struct drm_device *dev,
+ 	for (unsigned int i = 0; i < rjob->task_count; i++) {
  		struct drm_rocket_task task = {0};
  
 -		if (copy_from_user(&task,
@@ -166,7 +166,7 @@ index 67a1e33d7..c88832802 100644
  			goto fail;
  		}
  
-@@ -820,7 +847,7 @@ int rocket_ioctl_submit(struct drm_device *dev, void *data, struct drm_file *fil
+@@ -873,7 +900,7 @@ int rocket_ioctl_submit(struct drm_device *dev, void *data, struct drm_file *fil
  	if (args->job_count == 0)
  		return 0;
  
@@ -175,7 +175,7 @@ index 67a1e33d7..c88832802 100644
  		drm_dbg(dev, "job_struct_size field in drm_rocket_submit struct is too small.\n");
  		return -EINVAL;
  	}
-@@ -837,18 +864,29 @@ int rocket_ioctl_submit(struct drm_device *dev, void *data, struct drm_file *fil
+@@ -890,18 +917,29 @@ int rocket_ioctl_submit(struct drm_device *dev, void *data, struct drm_file *fil
  	}
  
  	for (i = 0; i < args->job_count; i++) {

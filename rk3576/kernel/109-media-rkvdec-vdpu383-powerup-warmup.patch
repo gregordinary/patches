@@ -113,7 +113,7 @@ Signed-off-by: gregordinary <33880035+gregordinary@users.noreply.github.com>
  3 files changed, 212 insertions(+), 1 deletion(-)
 
 diff --git a/drivers/media/platform/rockchip/rkvdec/rkvdec-vdpu383-regs.h b/drivers/media/platform/rockchip/rkvdec/rkvdec-vdpu383-regs.h
-index 2ecb953f8..f17ca0d77 100644
+index 2ecb953f8de..f17ca0d7778 100644
 --- a/drivers/media/platform/rockchip/rkvdec/rkvdec-vdpu383-regs.h
 +++ b/drivers/media/platform/rockchip/rkvdec/rkvdec-vdpu383-regs.h
 @@ -29,6 +29,15 @@
@@ -148,7 +148,7 @@ index 2ecb953f8..f17ca0d77 100644
  /*
   * Reference read caches, in the "cache" reg region. Three identical banks
 diff --git a/drivers/media/platform/rockchip/rkvdec/rkvdec.c b/drivers/media/platform/rockchip/rkvdec/rkvdec.c
-index ca5584ce0..678256ee2 100644
+index ffce4639ea5..f11fdfb72f4 100644
 --- a/drivers/media/platform/rockchip/rkvdec/rkvdec.c
 +++ b/drivers/media/platform/rockchip/rkvdec/rkvdec.c
 @@ -11,9 +11,12 @@
@@ -337,7 +337,7 @@ index ca5584ce0..678256ee2 100644
  	.coded_fmts = vdpu383_coded_fmts,
  	.num_coded_fmts = ARRAY_SIZE(vdpu383_coded_fmts),
  	.rcb_sizes = vdpu383_rcb_sizes,
-@@ -1871,6 +2026,8 @@ static int rkvdec_probe(struct platform_device *pdev)
+@@ -1871,12 +2026,21 @@ static int rkvdec_probe(struct platform_device *pdev)
  	if (irq < 0)
  		return irq;
  
@@ -346,9 +346,8 @@ index ca5584ce0..678256ee2 100644
  	ret = devm_request_threaded_irq(&pdev->dev, irq, NULL,
  					rkvdec_irq_handler, IRQF_ONESHOT,
  					dev_name(&pdev->dev), rkvdec);
-@@ -1879,6 +2036,13 @@ static int rkvdec_probe(struct platform_device *pdev)
+ 	if (ret)
  		return ret;
- 	}
  
 +	if (rkvdec->variant->has_vdpu383_link) {
 +		ret = rkvdec_vdpu383_warmup_init(rkvdec);
@@ -360,7 +359,7 @@ index ca5584ce0..678256ee2 100644
  	rkvdec->sram_pool = of_gen_pool_get(pdev->dev.of_node, "sram", 0);
  	if (!rkvdec->sram_pool && rkvdec->variant->num_rcb_sizes > 0)
  		dev_info(&pdev->dev, "No sram node, RCB will be stored in RAM\n");
-@@ -1931,8 +2095,21 @@ static void rkvdec_remove(struct platform_device *pdev)
+@@ -1925,8 +2089,21 @@ static void rkvdec_remove(struct platform_device *pdev)
  static int rkvdec_runtime_resume(struct device *dev)
  {
  	struct rkvdec_dev *rkvdec = dev_get_drvdata(dev);
@@ -384,7 +383,7 @@ index ca5584ce0..678256ee2 100644
  
  static int rkvdec_runtime_suspend(struct device *dev)
 diff --git a/drivers/media/platform/rockchip/rkvdec/rkvdec.h b/drivers/media/platform/rockchip/rkvdec/rkvdec.h
-index 5f3918205..a320f0408 100644
+index 5f3918205be..a320f040870 100644
 --- a/drivers/media/platform/rockchip/rkvdec/rkvdec.h
 +++ b/drivers/media/platform/rockchip/rkvdec/rkvdec.h
 @@ -85,6 +85,12 @@ struct rkvdec_variant {

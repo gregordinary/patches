@@ -20,7 +20,7 @@ Reviewed-by: Abel Vesa <abel.vesa@oss.qualcomm.com>
  1 file changed, 32 insertions(+), 1 deletion(-)
 
 diff --git a/drivers/pmdomain/rockchip/pm-domains.c b/drivers/pmdomain/rockchip/pm-domains.c
-index ae20c10ea..c83eae62f 100644
+index db1e1f3ad76..391ef5963ad 100644
 --- a/drivers/pmdomain/rockchip/pm-domains.c
 +++ b/drivers/pmdomain/rockchip/pm-domains.c
 @@ -19,6 +19,7 @@
@@ -31,17 +31,17 @@ index ae20c10ea..c83eae62f 100644
  #include <linux/regmap.h>
  #include <linux/regulator/consumer.h>
  #include <linux/mfd/syscon.h>
-@@ -103,6 +104,7 @@ struct rockchip_pm_domain {
- 	struct clk_bulk_data *clks;
+@@ -104,6 +105,7 @@ struct rockchip_pm_domain {
  	struct device_node *node;
  	struct regulator *supply;
+ 	bool off_at_probe;
 +	struct reset_control *reset;
  };
  
  struct rockchip_pmu {
-@@ -671,6 +673,21 @@ static int rockchip_pd_power(struct rockchip_pm_domain *pd, bool power_on)
- 		if (ret < 0)
+@@ -714,6 +716,21 @@ static int rockchip_pd_power(struct rockchip_pm_domain *pd, bool power_on)
  			goto out;
+ 		}
  
 +		/*
 +		 * Optional: some domains need their reset cycled once power
@@ -61,7 +61,7 @@ index ae20c10ea..c83eae62f 100644
  		/* Some domains need to settle before the QoS registers answer. */
  		if (pd->info->delay_us)
  			udelay(pd->info->delay_us);
-@@ -844,6 +861,14 @@ static int rockchip_pm_add_one_domain(struct rockchip_pmu *pmu,
+@@ -899,6 +916,14 @@ static int rockchip_pm_add_one_domain(struct rockchip_pmu *pmu,
  	if (error)
  		goto err_put_clocks;
  
@@ -76,10 +76,10 @@ index ae20c10ea..c83eae62f 100644
  	pd->num_qos = of_count_phandle_with_args(node, "pm_qos",
  						 NULL);
  
-@@ -914,11 +939,13 @@ static int rockchip_pm_add_one_domain(struct rockchip_pmu *pmu,
+@@ -973,11 +998,13 @@ static int rockchip_pm_add_one_domain(struct rockchip_pmu *pmu,
  	clk_bulk_unprepare(pd->num_clks, pd->clks);
  err_put_clocks:
- 	clk_bulk_put(pd->num_clks, pd->clks);
+ 	clk_bulk_put(i, pd->clks);
 +	reset_control_put(pd->reset);
  	return error;
  }
@@ -90,7 +90,7 @@ index ae20c10ea..c83eae62f 100644
  	int ret;
  
  	/*
-@@ -933,11 +960,15 @@ static void rockchip_pm_remove_one_domain(struct rockchip_pm_domain *pd)
+@@ -992,11 +1019,15 @@ static void rockchip_pm_remove_one_domain(struct rockchip_pm_domain *pd)
  	clk_bulk_unprepare(pd->num_clks, pd->clks);
  	clk_bulk_put(pd->num_clks, pd->clks);
  

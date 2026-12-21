@@ -36,16 +36,16 @@ Signed-off-by: Jiaxing Hu <gahing@gahingwoo.com>
  rather than testing pm_runtime_active()]
 Signed-off-by: gregordinary <33880035+gregordinary@users.noreply.github.com>
 ---
- drivers/accel/rocket/rocket_core.c   |  36 +++++++-
- drivers/accel/rocket/rocket_core.h   |  22 ++++-
+ drivers/accel/rocket/rocket_core.c   |  32 ++++++-
+ drivers/accel/rocket/rocket_core.h   |  22 +++++
  drivers/accel/rocket/rocket_device.c |   9 +-
  drivers/accel/rocket/rocket_drv.c    |  40 +++++++--
  drivers/accel/rocket/rocket_drv.h    |   2 +
  drivers/accel/rocket/rocket_job.c    | 129 +++++++++++++++++++++++++--
- 6 files changed, 220 insertions(+), 18 deletions(-)
+ 6 files changed, 217 insertions(+), 17 deletions(-)
 
 diff --git a/drivers/accel/rocket/rocket_core.c b/drivers/accel/rocket/rocket_core.c
-index b3b2fa9ba..2540e5e3a 100644
+index d4c06ad4ba9..cb2086ec5c0 100644
 --- a/drivers/accel/rocket/rocket_core.c
 +++ b/drivers/accel/rocket/rocket_core.c
 @@ -8,6 +8,7 @@
@@ -56,7 +56,7 @@ index b3b2fa9ba..2540e5e3a 100644
  #include <linux/pm_runtime.h>
  #include <linux/reset.h>
  
-@@ -18,17 +19,35 @@ int rocket_core_init(struct rocket_core *core)
+@@ -18,12 +19,17 @@ int rocket_core_init(struct rocket_core *core)
  {
  	struct device *dev = core->dev;
  	struct platform_device *pdev = to_platform_device(dev);
@@ -75,12 +75,11 @@ index b3b2fa9ba..2540e5e3a 100644
  						    core->resets);
  	if (err)
  		return dev_err_probe(dev, err, "failed to get resets for core %d\n", core->index);
- 
+@@ -32,7 +38,16 @@ int rocket_core_init(struct rocket_core *core)
+ 	core->clks[ROCKET_CLK_HCLK].id = "hclk";
+ 	core->clks[ROCKET_CLK_NPU].id = "npu";
+ 	core->clks[ROCKET_CLK_PCLK].id = "pclk";
 -	err = devm_clk_bulk_get(dev, ARRAY_SIZE(core->clks), core->clks);
-+	core->clks[0].id = "aclk";
-+	core->clks[1].id = "hclk";
-+	core->clks[2].id = "npu";
-+	core->clks[3].id = "pclk";
 +	/*
 +	 * RK3576 (soc->num_clks == 6): the CBUF (convolution buffer) has its own
 +	 * clock domain. The CNA fills the CBUF and CORE reads from it; without
@@ -88,13 +87,13 @@ index b3b2fa9ba..2540e5e3a 100644
 +	 * bypasses the CBUF, still runs). The vendor keeps all NPU clocks on
 +	 * whenever powered.
 +	 */
-+	core->clks[4].id = "aclk_cbuf";
-+	core->clks[5].id = "hclk_cbuf";
++	core->clks[ROCKET_CLK_ACLK_CBUF].id = "aclk_cbuf";
++	core->clks[ROCKET_CLK_HCLK_CBUF].id = "hclk_cbuf";
 +	err = devm_clk_bulk_get(dev, core->soc->num_clks, core->clks);
  	if (err)
  		return dev_err_probe(dev, err, "failed to get clocks for core %d\n", core->index);
  
-@@ -65,6 +84,19 @@ int rocket_core_init(struct rocket_core *core)
+@@ -69,6 +84,19 @@ int rocket_core_init(struct rocket_core *core)
  		return err;
  	}
  
@@ -115,7 +114,7 @@ index b3b2fa9ba..2540e5e3a 100644
  
  	/*
 diff --git a/drivers/accel/rocket/rocket_core.h b/drivers/accel/rocket/rocket_core.h
-index 6eb975322..4f0996eba 100644
+index 0b7e82ae7ef..b12b347324c 100644
 --- a/drivers/accel/rocket/rocket_core.h
 +++ b/drivers/accel/rocket/rocket_core.h
 @@ -6,6 +6,7 @@
@@ -126,9 +125,14 @@ index 6eb975322..4f0996eba 100644
  #include <linux/io.h>
  #include <linux/mutex_types.h>
  #include <linux/reset.h>
-@@ -27,9 +28,23 @@
- #define rocket_core_writel(core, reg, value) \
- 	writel(value, (core)->core_iomem + (REG_CORE_##reg) - REG_CORE_S_STATUS)
+@@ -32,12 +33,28 @@ enum rocket_clk {
+ 	ROCKET_CLK_HCLK,
+ 	ROCKET_CLK_NPU,
+ 	ROCKET_CLK_PCLK,
++	ROCKET_CLK_ACLK_CBUF,
++	ROCKET_CLK_HCLK_CBUF,
+ 	ROCKET_CLK_MAX,
+ };
  
 +/*
 + * Per-SoC differences, selected by the of_device_id match data.  The RK3588
@@ -150,16 +154,7 @@ index 6eb975322..4f0996eba 100644
  	/*
  	 * Hardware number of the core: its position among the core nodes in
  	 * the devicetree.
-@@ -40,7 +55,7 @@ struct rocket_core {
- 	void __iomem *pc_iomem;
- 	void __iomem *cna_iomem;
- 	void __iomem *core_iomem;
--	struct clk_bulk_data clks[4];
-+	struct clk_bulk_data clks[6];
- 	struct reset_control_bulk_data resets[2];
- 
- 	struct iommu_group *iommu_group;
-@@ -56,6 +71,11 @@ struct rocket_core {
+@@ -64,6 +81,11 @@ struct rocket_core {
  		atomic_t pending;
  	} reset;
  
@@ -172,7 +167,7 @@ index 6eb975322..4f0996eba 100644
  	u64 fence_context;
  	u64 emit_seqno;
 diff --git a/drivers/accel/rocket/rocket_device.c b/drivers/accel/rocket/rocket_device.c
-index efd004194..db06b4736 100644
+index db137e2ec15..a1bff99d2ed 100644
 --- a/drivers/accel/rocket/rocket_device.c
 +++ b/drivers/accel/rocket/rocket_device.c
 @@ -9,6 +9,7 @@
@@ -199,10 +194,10 @@ index efd004194..db06b4736 100644
  			num_cores++;
  
 diff --git a/drivers/accel/rocket/rocket_drv.c b/drivers/accel/rocket/rocket_drv.c
-index a27d587ac..0a11c6b64 100644
+index e62a20edeca..ca8325d15df 100644
 --- a/drivers/accel/rocket/rocket_drv.c
 +++ b/drivers/accel/rocket/rocket_drv.c
-@@ -173,9 +173,23 @@ static int rocket_core_hw_index(struct device *dev)
+@@ -174,9 +174,23 @@ static int rocket_core_hw_index(struct device *dev)
  
  static int rocket_probe(struct platform_device *pdev)
  {
@@ -226,7 +221,7 @@ index a27d587ac..0a11c6b64 100644
  	if (index < 0)
  		return index;
  
-@@ -197,6 +211,7 @@ static int rocket_probe(struct platform_device *pdev)
+@@ -203,6 +217,7 @@ static int rocket_probe(struct platform_device *pdev)
  
  	rdev->cores[core].rdev = rdev;
  	rdev->cores[core].dev = &pdev->dev;
@@ -234,7 +229,7 @@ index a27d587ac..0a11c6b64 100644
  	rdev->cores[core].index = index;
  
  	rdev->num_cores++;
-@@ -234,11 +249,24 @@ static void rocket_remove(struct platform_device *pdev)
+@@ -242,11 +257,24 @@ static void rocket_remove(struct platform_device *pdev)
  	}
  }
  
@@ -262,7 +257,7 @@ index a27d587ac..0a11c6b64 100644
  
  static int find_core_for_dev(struct device *dev)
  {
-@@ -261,7 +289,7 @@ static int rocket_device_runtime_resume(struct device *dev)
+@@ -269,7 +297,7 @@ static int rocket_device_runtime_resume(struct device *dev)
  	if (core < 0)
  		return -ENODEV;
  
@@ -271,7 +266,7 @@ index a27d587ac..0a11c6b64 100644
  	if (err) {
  		dev_err(dev, "failed to enable (%d) clocks for core %d\n", err, core);
  		return err;
-@@ -281,7 +309,7 @@ static int rocket_device_runtime_suspend(struct device *dev)
+@@ -289,7 +317,7 @@ static int rocket_device_runtime_suspend(struct device *dev)
  	if (!rocket_job_is_idle(&rdev->cores[core]))
  		return -EBUSY;
  
@@ -280,7 +275,7 @@ index a27d587ac..0a11c6b64 100644
  
  	return 0;
  }
-@@ -297,7 +325,7 @@ static struct platform_driver rocket_driver = {
+@@ -305,7 +333,7 @@ static struct platform_driver rocket_driver = {
  	.driver	 = {
  		.name = "rocket",
  		.pm = pm_ptr(&rocket_pm_ops),
@@ -290,7 +285,7 @@ index a27d587ac..0a11c6b64 100644
  };
  
 diff --git a/drivers/accel/rocket/rocket_drv.h b/drivers/accel/rocket/rocket_drv.h
-index 2754f46f1..808fd7934 100644
+index 7069ececffc..673a114f7bb 100644
 --- a/drivers/accel/rocket/rocket_drv.h
 +++ b/drivers/accel/rocket/rocket_drv.h
 @@ -6,10 +6,12 @@
@@ -307,20 +302,20 @@ index 2754f46f1..808fd7934 100644
  struct rocket_vm {
  	struct iommu_domain *domain;
 diff --git a/drivers/accel/rocket/rocket_job.c b/drivers/accel/rocket/rocket_job.c
-index 278128b81..d4b89f8bd 100644
+index 454d465a39e..dd6f49f3ef8 100644
 --- a/drivers/accel/rocket/rocket_job.c
 +++ b/drivers/accel/rocket/rocket_job.c
-@@ -7,6 +7,7 @@
- #include <drm/drm_file.h>
+@@ -8,6 +8,7 @@
  #include <drm/drm_gem.h>
  #include <drm/rocket_accel.h>
+ #include <linux/align.h>
 +#include <linux/hrtimer.h>
  #include <linux/interrupt.h>
  #include <linux/overflow.h>
  #include <linux/iommu.h>
-@@ -21,6 +22,16 @@
- 
- #define JOB_TIMEOUT_MS 500
+@@ -31,6 +32,16 @@
+ /* Bits 3:0 of PC_BASE_ADDRESS hold the mode selection bit and reserved bits */
+ #define ROCKET_REGCMD_ALIGN	16
  
 +/*
 + * RK3576: INTERRUPT_MASK bits 28-29 are read-only (hardware rejects the write),
@@ -335,7 +330,7 @@ index 278128b81..d4b89f8bd 100644
  static struct rocket_job *
  to_rocket_job(struct drm_sched_job *sched_job)
  {
-@@ -139,8 +150,24 @@ static void rocket_job_hw_submit(struct rocket_core *core, struct rocket_job *jo
+@@ -163,8 +174,24 @@ static void rocket_job_hw_submit(struct rocket_core *core, struct rocket_job *jo
  	rocket_pc_writel(core, REGISTER_AMOUNTS,
  			 PC_REGISTER_AMOUNTS_PC_DATA_AMOUNT((task->regcmd_count + 1) / 2 - 1));
  
@@ -362,7 +357,7 @@ index 278128b81..d4b89f8bd 100644
  
  	rocket_pc_writel(core, TASK_CON, PC_TASK_CON_RESERVED_0(1) |
  					 PC_TASK_CON_TASK_COUNT_CLEAR(1) |
-@@ -151,7 +178,14 @@ static void rocket_job_hw_submit(struct rocket_core *core, struct rocket_job *jo
+@@ -175,7 +202,14 @@ static void rocket_job_hw_submit(struct rocket_core *core, struct rocket_job *jo
  
  	rocket_pc_writel(core, OPERATION_ENABLE, PC_OPERATION_ENABLE_OP_EN(1));
  
@@ -378,7 +373,7 @@ index 278128b81..d4b89f8bd 100644
  }
  
  static int rocket_acquire_object_fences(struct drm_gem_object **bos,
-@@ -341,12 +375,55 @@ static struct dma_fence *rocket_job_run(struct drm_sched_job *sched_job)
+@@ -369,8 +403,51 @@ static struct dma_fence *rocket_job_run(struct drm_sched_job *sched_job)
  	return ERR_PTR(ret);
  }
  
@@ -429,13 +424,17 @@ index 278128b81..d4b89f8bd 100644
 +
  	pm_runtime_mark_last_busy(core->dev);
  
- 	rocket_pc_writel(core, OPERATION_ENABLE, 0x0);
--	rocket_pc_writel(core, INTERRUPT_CLEAR, 0x1ffff);
-+	rocket_pc_writel(core, INTERRUPT_CLEAR, clear);
+ 	scoped_guard(mutex, &core->job_lock) {
+@@ -380,7 +457,7 @@ static void rocket_job_handle_irq(struct rocket_core *core)
+ 		 * after that one and stop a task that has only just started.
+ 		 */
+ 		rocket_pc_writel(core, OPERATION_ENABLE, 0x0);
+-		rocket_pc_writel(core, INTERRUPT_CLEAR, 0x1ffff);
++		rocket_pc_writel(core, INTERRUPT_CLEAR, clear);
  
- 	scoped_guard(mutex, &core->job_lock)
  		if (core->in_flight_job) {
-@@ -368,6 +445,12 @@ rocket_reset(struct rocket_core *core, struct drm_sched_job *bad)
+ 			if (core->in_flight_job->next_task_idx < core->in_flight_job->task_count) {
+@@ -404,6 +481,12 @@ rocket_reset(struct rocket_core *core, struct drm_sched_job *bad)
  	if (!atomic_read(&core->reset.pending))
  		return;
  
@@ -447,8 +446,8 @@ index 278128b81..d4b89f8bd 100644
 +
  	drm_sched_stop(&core->sched, bad);
  
- 	/*
-@@ -400,7 +483,16 @@ static enum drm_gpu_sched_stat rocket_job_timedout(struct drm_sched_job *sched_j
+ 	scoped_guard(mutex, &core->job_lock) {
+@@ -448,7 +531,16 @@ static enum drm_gpu_sched_stat rocket_job_timedout(struct drm_sched_job *sched_j
  	struct rocket_device *rdev = job->rdev;
  	struct rocket_core *core = sched_to_core(rdev, sched_job->sched);
  
@@ -466,7 +465,7 @@ index 278128b81..d4b89f8bd 100644
  
  	atomic_set(&core->reset.pending, 1);
  	rocket_reset(core, sched_job);
-@@ -439,9 +531,22 @@ static irqreturn_t rocket_job_irq_handler(int irq, void *data)
+@@ -487,9 +579,22 @@ static irqreturn_t rocket_job_irq_handler(int irq, void *data)
  	WARN_ON(raw_status & PC_INTERRUPT_RAW_STATUS_DMA_READ_ERROR);
  	WARN_ON(raw_status & PC_INTERRUPT_RAW_STATUS_DMA_WRITE_ERROR);
  
@@ -492,7 +491,7 @@ index 278128b81..d4b89f8bd 100644
  
  	rocket_pc_writel(core, INTERRUPT_MASK, 0x0);
  
-@@ -461,6 +566,10 @@ int rocket_job_init(struct rocket_core *core)
+@@ -509,6 +614,10 @@ int rocket_job_init(struct rocket_core *core)
  	int ret;
  
  	INIT_WORK(&core->reset.work, rocket_reset_work);
@@ -503,7 +502,7 @@ index 278128b81..d4b89f8bd 100644
  	spin_lock_init(&core->fence_lock);
  	mutex_init(&core->job_lock);
  
-@@ -500,6 +609,10 @@ int rocket_job_init(struct rocket_core *core)
+@@ -548,6 +657,10 @@ int rocket_job_init(struct rocket_core *core)
  
  void rocket_job_fini(struct rocket_core *core)
  {

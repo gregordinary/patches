@@ -29,13 +29,19 @@
 # 0016 sets the HEVC SPS reference-picture-set controls. This SoC's rkvdec parses
 # slice headers in hardware and takes the SPS-level sets through EXT_SPS_ST_RPS
 # and EXT_SPS_LT_RPS, which this kernel exposes; an FFmpeg that never populates
-# them leaves the decoder to work from what the slice header alone carries. The
-# RK3588's driver takes the same two controls. There the HEVC conformance suite
-# passes 15 of 147 streams through ffmpeg without 0016 and 141 with it, the software
-# decoder's own score on that board. On this SoC its effect is unproven, and settling
-# it needs the Fluster conformance suite on an RK3576 board. It is one file and
-# depends on nothing else here. Its kernel-side counterpart is 083 in
-# series/rk3576-fixes, which bounds what those controls may say.
+# them leaves the decoder to work from what the slice header alone carries, and the
+# VDPU383 refuses every frame of a stream whose SPS holds sets the controls never
+# delivered. Each short-term set goes in the explicit form with use_delta_flag set, as
+# HEVC infers it: left clear, an empty set is an all-zero element equal to the
+# control's default, which the driver reads as no sets sent. The RK3588's driver takes
+# the same two controls. There the HEVC conformance suite passed 15 of 147 streams
+# through ffmpeg without the controls and 141 with them, the software decoder's own
+# score on that board, in a run that left use_delta_flag clear. On this SoC its effect
+# is unproven, and settling it needs the Fluster conformance suite on an RK3576 board.
+# It is one file and depends on nothing else here. Its kernel-side counterparts are in
+# series/rk3576-fixes: 083 bounds what those controls may say, and 086, 112 and 087
+# fix how the driver applies a request's controls, completes a refused one and caches
+# the sets.
 #
 # Ordering is the RK3588 series' order, narrowed.
 
@@ -43,7 +49,7 @@
 # is the FFmpeg tree's, not the kernel's -- these patches sit on the FFmpeg
 # release the SoC layer pins, and the kernel bound is inherited
 # from whichever other series a build composes alongside this one.
-applies_to_kernel = ">=7.1, <7.4"
+applies_to_kernel = ">=7.1, <7.5"
 
 kernel = []
 
