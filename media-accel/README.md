@@ -34,6 +34,8 @@ support-matrix` is the authority, not this file.
 | `083-rkvdec-bound-sps-rps-tables.patch` | Bounds the HEVC SPS reference picture set controls before they index fixed arrays | our own; VDPU381 and VDPU383; refuses nothing conforming |
 | `084-hantro-raise-vpu981-av1-frame-size.patch` | Raises the VPU981 **AV1 decode** limit from 4096x2304 to 8192x4352 | our own; both format lists move, since either alone clamps silently |
 | `085-hantro-jpeg-enc-max-frame-size.patch` | Caps the **JPEG encoder** at 8176, the last size that encodes | our own; 8192 masks to zero in a nine-bit macroblock field; every Rockchip variant |
+| `086-rkvdec-hevc-apply-request-controls-first.patch` | Applies the request before the HEVC run looks up its controls, so a reallocated dynamic-array control cannot leave it reading freed memory | Golle HEVC RPS v2 1/7, unmerged; VDPU381 and VDPU383 |
+| `087-rkvdec-hevc-cache-every-short-term-rps-set.patch` | Rebuilds the short-term RPS table whenever any set changes, not only the first | Golle HEVC RPS v2 6/7, unmerged; ported onto `083`; VDPU381 and VDPU383 |
 
 > NPU (`rocket`) patches live in the sibling [`../rocket/`](../rocket/) scope, not here.
 

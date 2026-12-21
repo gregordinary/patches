@@ -88,7 +88,7 @@ Signed-off-by: gregordinary <33880035+gregordinary@users.noreply.github.com>
  3 files changed, 170 insertions(+), 5 deletions(-)
 
 diff --git a/drivers/accel/rocket/rocket_core.c b/drivers/accel/rocket/rocket_core.c
-index b3b2fa9ba..ebde9ddd9 100644
+index d4c06ad4b..d0264e016 100644
 --- a/drivers/accel/rocket/rocket_core.c
 +++ b/drivers/accel/rocket/rocket_core.c
 @@ -7,6 +7,7 @@
@@ -117,7 +117,7 @@ index b3b2fa9ba..ebde9ddd9 100644
  int rocket_core_init(struct rocket_core *core)
  {
  	struct device *dev = core->dev;
-@@ -32,6 +44,25 @@ int rocket_core_init(struct rocket_core *core)
+@@ -36,6 +48,25 @@ int rocket_core_init(struct rocket_core *core)
  	if (err)
  		return dev_err_probe(dev, err, "failed to get clocks for core %d\n", core->index);
  
@@ -143,7 +143,7 @@ index b3b2fa9ba..ebde9ddd9 100644
  	core->pc_iomem = devm_platform_ioremap_resource_byname(pdev, "pc");
  	if (IS_ERR(core->pc_iomem)) {
  		dev_err(dev, "couldn't find PC registers %ld\n", PTR_ERR(core->pc_iomem));
-@@ -68,12 +99,25 @@ int rocket_core_init(struct rocket_core *core)
+@@ -72,12 +103,25 @@ int rocket_core_init(struct rocket_core *core)
  	pm_runtime_use_autosuspend(dev);
  
  	/*
@@ -175,11 +175,11 @@ index b3b2fa9ba..ebde9ddd9 100644
  	pm_runtime_enable(dev);
  
 diff --git a/drivers/accel/rocket/rocket_core.h b/drivers/accel/rocket/rocket_core.h
-index 6eb975322..c702f527d 100644
+index 0b7e82ae7..a78d8bd25 100644
 --- a/drivers/accel/rocket/rocket_core.h
 +++ b/drivers/accel/rocket/rocket_core.h
-@@ -43,6 +43,16 @@ struct rocket_core {
- 	struct clk_bulk_data clks[4];
+@@ -51,6 +51,16 @@ struct rocket_core {
+ 	struct clk_bulk_data clks[ROCKET_CLK_MAX];
  	struct reset_control_bulk_data resets[2];
  
 +	/*
@@ -196,7 +196,7 @@ index 6eb975322..c702f527d 100644
  
  	struct mutex job_lock;
 diff --git a/drivers/accel/rocket/rocket_drv.c b/drivers/accel/rocket/rocket_drv.c
-index a27d587ac..85d56d849 100644
+index e62a20ede..21296b68a 100644
 --- a/drivers/accel/rocket/rocket_drv.c
 +++ b/drivers/accel/rocket/rocket_drv.c
 @@ -9,6 +9,7 @@
@@ -207,9 +207,9 @@ index a27d587ac..85d56d849 100644
  #include <linux/of.h>
  #include <linux/platform_device.h>
  #include <linux/pm_runtime.h>
-@@ -25,6 +26,39 @@
- static struct platform_device *drm_dev;
+@@ -26,6 +27,39 @@ static struct platform_device *drm_dev;
  static struct rocket_device *rdev;
+ static void *rdev_group;
  
 +#define ROCKET_NPU_POWER_DOWN_HZ	200000000UL	/* vendor POWER_DOWN_FREQ */
 +
@@ -247,7 +247,7 @@ index a27d587ac..85d56d849 100644
  static void
  rocket_vm_destroy(struct kref *kref)
  {
-@@ -267,6 +301,56 @@ static int rocket_device_runtime_resume(struct device *dev)
+@@ -275,6 +309,56 @@ static int rocket_device_runtime_resume(struct device *dev)
  		return err;
  	}
  
@@ -304,7 +304,7 @@ index a27d587ac..85d56d849 100644
  	return 0;
  }
  
-@@ -281,6 +365,33 @@ static int rocket_device_runtime_suspend(struct device *dev)
+@@ -289,6 +373,33 @@ static int rocket_device_runtime_suspend(struct device *dev)
  	if (!rocket_job_is_idle(&rdev->cores[core]))
  		return -EBUSY;
  

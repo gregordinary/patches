@@ -57,12 +57,12 @@ the series — carries a `kernels` range, and the file name says which generatio
 for. A series with no divergence to express declares its floor once, and every entry
 applies unconditionally. From 7.3 the kernel bounds the HEVC and AV1 tile counts itself,
 searches every rocket core slot, and carries the Rockchip IOMMU's all-clocks and
-stale-fault fixes. `rk3588-accel` declares 7.3.8, whose rocket driver its NPU patches are
-written against: it keeps the IOVA allocator in the refcounted `rocket_vm` and numbers the
-cores by devicetree position. `rk3576-fixes` and `rk3576-npu` declare 7.4, whose
-`pm-domains.c` gives the RK3576 GPU domain a regulator and switches a regulator domain's
-subdomains off at probe, and whose rocket driver requests the core clocks by name and
-waits for a running interrupt handler before it resets a core.
+stale-fault fixes. `rk3588-accel`, `rk3576-fixes` and `rk3576-npu` declare 7.4. Its
+rocket driver, which the NPU patches of both SoCs are written against, keeps the IOVA
+allocator in the refcounted `rocket_vm`, numbers the cores by devicetree position, requests
+the core clocks by name, stops the block under the job lock, and waits for a running
+interrupt handler before it resets a core; its `pm-domains.c` gives the RK3576 GPU domain a
+regulator and switches a regulator domain's subdomains off at probe.
 
 ## Consuming patches
 

@@ -22,9 +22,11 @@ Detlev Casanova's "media: rkvdec: Enable multi-core support" v2, patch 4/5,
 posted 2026-08-10, state `New` as of 2026-08-13:
 https://patchwork.kernel.org/project/linux-rockchip/list/?series=1143522
 
-Regenerated against this series' base, v7.1.7 (c7ba9d6d); the change is
-identical to the posting, which was generated against a tree whose rkvdec
-files sit at different line numbers.
+Written against v7.4. The change is the posting's, except where 7.4 rewrote
+the lines it moves: the allocations use devm_kzalloc_obj(), the core driver's
+PM ops use SYSTEM_SLEEP_PM_OPS() and RUNTIME_PM_OPS() behind pm_ptr() with no
+CONFIG_PM guard, and a failed core IRQ request returns without a message of
+its own, as 7.4's probe does.
 
 The probe error path deletes no gen_pool_destroy() call. 7.3.4 includes
 upstream's removal of it, "media: rkvdec: do not destroy borrowed SRAM
@@ -40,15 +42,15 @@ duplicates. The file this patch produces is the same either way.
  .../rockchip/rkvdec/rkvdec-vdpu383-h264.c     |  24 +-
  .../rockchip/rkvdec/rkvdec-vdpu383-hevc.c     |  26 +-
  .../platform/rockchip/rkvdec/rkvdec-vp9.c     |  27 +-
- .../media/platform/rockchip/rkvdec/rkvdec.c   | 503 ++++++++++++------
+ .../media/platform/rockchip/rkvdec/rkvdec.c   | 501 ++++++++++++------
  .../media/platform/rockchip/rkvdec/rkvdec.h   |  23 +-
- 11 files changed, 472 insertions(+), 280 deletions(-)
+ 11 files changed, 471 insertions(+), 279 deletions(-)
 
 diff --git a/drivers/media/platform/rockchip/rkvdec/rkvdec-h264.c b/drivers/media/platform/rockchip/rkvdec/rkvdec-h264.c
-index d3202cecb..215676c55 100644
+index ffa606038..d3841dc84 100644
 --- a/drivers/media/platform/rockchip/rkvdec/rkvdec-h264.c
 +++ b/drivers/media/platform/rockchip/rkvdec/rkvdec-h264.c
-@@ -248,6 +248,7 @@ static void set_poc_reg(struct rkvdec_regs *regs, uint32_t poc, int id, bool bot
+@@ -227,6 +227,7 @@ static void set_poc_reg(struct rkvdec_regs *regs, uint32_t poc, int id, bool bot
  static void config_registers(struct rkvdec_ctx *ctx,
  			     struct rkvdec_h264_run *run)
  {
@@ -56,7 +58,7 @@ index d3202cecb..215676c55 100644
  	struct rkvdec_dev *rkvdec = ctx->dev;
  	const struct v4l2_ctrl_h264_decode_params *dec_params = run->decode_params;
  	const struct v4l2_ctrl_h264_sps *sps = run->sps;
-@@ -354,7 +355,7 @@ static void config_registers(struct rkvdec_ctx *ctx,
+@@ -333,7 +334,7 @@ static void config_registers(struct rkvdec_ctx *ctx,
  	offset = offsetof(struct rkvdec_h264_priv_tbl, err_info);
  	regs->h26x.errorinfo_base = priv_start_addr + offset;
  
@@ -65,7 +67,7 @@ index d3202cecb..215676c55 100644
  			   MIN(sizeof(*regs), sizeof(u32) * rkvdec->variant->num_regs));
  }
  
-@@ -379,7 +380,7 @@ static int rkvdec_h264_start(struct rkvdec_ctx *ctx)
+@@ -358,7 +359,7 @@ static int rkvdec_h264_start(struct rkvdec_ctx *ctx)
  	if (!h264_ctx)
  		return -ENOMEM;
  
@@ -74,7 +76,7 @@ index d3202cecb..215676c55 100644
  				      &h264_ctx->priv_tbl.dma, GFP_KERNEL);
  	if (!priv_tbl) {
  		ret = -ENOMEM;
-@@ -404,7 +405,7 @@ static void rkvdec_h264_stop(struct rkvdec_ctx *ctx)
+@@ -383,7 +384,7 @@ static void rkvdec_h264_stop(struct rkvdec_ctx *ctx)
  	struct rkvdec_h264_ctx *h264_ctx = ctx->priv;
  	struct rkvdec_dev *rkvdec = ctx->dev;
  
@@ -83,7 +85,7 @@ index d3202cecb..215676c55 100644
  			  h264_ctx->priv_tbl.cpu, h264_ctx->priv_tbl.dma);
  	kfree(h264_ctx);
  }
-@@ -412,7 +413,7 @@ static void rkvdec_h264_stop(struct rkvdec_ctx *ctx)
+@@ -391,7 +392,7 @@ static void rkvdec_h264_stop(struct rkvdec_ctx *ctx)
  static int rkvdec_h264_run(struct rkvdec_ctx *ctx)
  {
  	struct v4l2_h264_reflist_builder reflist_builder;
@@ -92,7 +94,7 @@ index d3202cecb..215676c55 100644
  	struct rkvdec_h264_ctx *h264_ctx = ctx->priv;
  	struct rkvdec_h264_run run;
  	struct rkvdec_h264_priv_tbl *tbl = h264_ctx->priv_tbl.cpu;
-@@ -434,15 +435,15 @@ static int rkvdec_h264_run(struct rkvdec_ctx *ctx)
+@@ -413,15 +414,15 @@ static int rkvdec_h264_run(struct rkvdec_ctx *ctx)
  
  	rkvdec_run_postamble(ctx, &run.base);
  
@@ -113,10 +115,10 @@ index d3202cecb..215676c55 100644
  	return 0;
  }
 diff --git a/drivers/media/platform/rockchip/rkvdec/rkvdec-hevc.c b/drivers/media/platform/rockchip/rkvdec/rkvdec-hevc.c
-index ac8b825d0..fd664ac63 100644
+index 88e90c438..da29582d3 100644
 --- a/drivers/media/platform/rockchip/rkvdec/rkvdec-hevc.c
 +++ b/drivers/media/platform/rockchip/rkvdec/rkvdec-hevc.c
-@@ -402,6 +402,7 @@ static void assemble_sw_rps(struct rkvdec_ctx *ctx,
+@@ -384,6 +384,7 @@ static void assemble_sw_rps(struct rkvdec_ctx *ctx,
  static void config_registers(struct rkvdec_ctx *ctx,
  			     struct rkvdec_hevc_run *run)
  {
@@ -124,7 +126,7 @@ index ac8b825d0..fd664ac63 100644
  	struct rkvdec_dev *rkvdec = ctx->dev;
  	const struct v4l2_ctrl_hevc_decode_params *decode_params = run->decode_params;
  	const struct v4l2_ctrl_hevc_sps *sps = run->sps;
-@@ -498,7 +499,7 @@ static void config_registers(struct rkvdec_ctx *ctx,
+@@ -480,7 +481,7 @@ static void config_registers(struct rkvdec_ctx *ctx,
  	offset = offsetof(struct rkvdec_hevc_priv_tbl, rps);
  	regs->h26x.rps_base = priv_start_addr + offset;
  
@@ -133,7 +135,7 @@ index ac8b825d0..fd664ac63 100644
  			   MIN(sizeof(*regs), sizeof(u32) * rkvdec->variant->num_regs));
  }
  
-@@ -532,7 +533,7 @@ static int rkvdec_hevc_start(struct rkvdec_ctx *ctx)
+@@ -514,7 +515,7 @@ static int rkvdec_hevc_start(struct rkvdec_ctx *ctx)
  	if (!hevc_ctx)
  		return -ENOMEM;
  
@@ -142,7 +144,7 @@ index ac8b825d0..fd664ac63 100644
  				      &hevc_ctx->priv_tbl.dma, GFP_KERNEL);
  	if (!priv_tbl) {
  		kfree(hevc_ctx);
-@@ -553,13 +554,14 @@ static void rkvdec_hevc_stop(struct rkvdec_ctx *ctx)
+@@ -535,13 +536,14 @@ static void rkvdec_hevc_stop(struct rkvdec_ctx *ctx)
  	struct rkvdec_hevc_ctx *hevc_ctx = ctx->priv;
  	struct rkvdec_dev *rkvdec = ctx->dev;
  
@@ -158,7 +160,7 @@ index ac8b825d0..fd664ac63 100644
  	struct rkvdec_dev *rkvdec = ctx->dev;
  	struct rkvdec_hevc_run run;
  	struct rkvdec_hevc_ctx *hevc_ctx = ctx->priv;
-@@ -576,10 +578,10 @@ static int rkvdec_hevc_run(struct rkvdec_ctx *ctx)
+@@ -558,10 +560,10 @@ static int rkvdec_hevc_run(struct rkvdec_ctx *ctx)
  
  	rkvdec_run_postamble(ctx, &run.base);
  
@@ -172,7 +174,7 @@ index ac8b825d0..fd664ac63 100644
  
  	if (rkvdec->variant->quirks & RKVDEC_QUIRK_DISABLE_QOS)
  		rkvdec_quirks_disable_qos(ctx);
-@@ -589,7 +591,7 @@ static int rkvdec_hevc_run(struct rkvdec_ctx *ctx)
+@@ -571,7 +573,7 @@ static int rkvdec_hevc_run(struct rkvdec_ctx *ctx)
  		0 : RKVDEC_WR_DDR_ALIGN_EN;
  	writel(RKVDEC_INTERRUPT_DEC_E | RKVDEC_CONFIG_DEC_CLK_GATE_E |
  	       RKVDEC_TIMEOUT_E | RKVDEC_BUF_EMPTY_E | reg,
@@ -182,7 +184,7 @@ index ac8b825d0..fd664ac63 100644
  	return 0;
  }
 diff --git a/drivers/media/platform/rockchip/rkvdec/rkvdec-rcb.c b/drivers/media/platform/rockchip/rkvdec/rkvdec-rcb.c
-index 191f78278..44df5b6df 100644
+index 7061b61b0..c66247b08 100644
 --- a/drivers/media/platform/rockchip/rkvdec/rkvdec-rcb.c
 +++ b/drivers/media/platform/rockchip/rkvdec/rkvdec-rcb.c
 @@ -29,38 +29,37 @@ static size_t rkvdec_rcb_size(const struct rcb_size_info *size_info,
@@ -279,9 +281,9 @@ index 191f78278..44df5b6df 100644
  		return 0;
  	}
  
--	ctx->rcb_config = devm_kzalloc(rkvdec->dev, sizeof(*ctx->rcb_config), GFP_KERNEL);
+-	ctx->rcb_config = devm_kzalloc_obj(rkvdec->dev, *ctx->rcb_config);
 -	if (!ctx->rcb_config)
-+	core->rcb_config = devm_kzalloc(core->dev, sizeof(*core->rcb_config), GFP_KERNEL);
++	core->rcb_config = devm_kzalloc_obj(core->dev, *core->rcb_config);
 +	if (!core->rcb_config)
  		return -ENOMEM;
  
@@ -457,10 +459,10 @@ index b961fddc8..667c5d36f 100644
  	return 0;
  }
 diff --git a/drivers/media/platform/rockchip/rkvdec/rkvdec-vdpu381-hevc.c b/drivers/media/platform/rockchip/rkvdec/rkvdec-vdpu381-hevc.c
-index fe6414a17..bd68120b7 100644
+index e1936e87f..ca5224365 100644
 --- a/drivers/media/platform/rockchip/rkvdec/rkvdec-vdpu381-hevc.c
 +++ b/drivers/media/platform/rockchip/rkvdec/rkvdec-vdpu381-hevc.c
-@@ -356,22 +356,22 @@ static void set_ref_valid(struct rkvdec_vdpu381_regs_hevc *regs, int id, u32 val
+@@ -358,22 +358,22 @@ static void set_ref_valid(struct rkvdec_vdpu381_regs_hevc *regs, int id, u32 val
  
  static void rkvdec_write_regs(struct rkvdec_ctx *ctx)
  {
@@ -489,7 +491,7 @@ index fe6414a17..bd68120b7 100644
  			   &hevc_ctx->regs.hevc_highpoc,
  			   sizeof(hevc_ctx->regs.hevc_highpoc));
  }
-@@ -555,7 +555,7 @@ static int rkvdec_hevc_start(struct rkvdec_ctx *ctx)
+@@ -557,7 +557,7 @@ static int rkvdec_hevc_start(struct rkvdec_ctx *ctx)
  	if (!hevc_ctx)
  		return -ENOMEM;
  
@@ -498,7 +500,7 @@ index fe6414a17..bd68120b7 100644
  				      &hevc_ctx->priv_tbl.dma, GFP_KERNEL);
  	if (!priv_tbl) {
  		ret = -ENOMEM;
-@@ -580,14 +580,14 @@ static void rkvdec_hevc_stop(struct rkvdec_ctx *ctx)
+@@ -582,14 +582,14 @@ static void rkvdec_hevc_stop(struct rkvdec_ctx *ctx)
  	struct rkvdec_hevc_ctx *hevc_ctx = ctx->priv;
  	struct rkvdec_dev *rkvdec = ctx->dev;
  
@@ -515,7 +517,7 @@ index fe6414a17..bd68120b7 100644
  	struct rkvdec_hevc_run run;
  	struct rkvdec_hevc_ctx *hevc_ctx = ctx->priv;
  	struct rkvdec_hevc_priv_tbl *tbl = hevc_ctx->priv_tbl.cpu;
-@@ -604,7 +604,7 @@ static int rkvdec_hevc_run(struct rkvdec_ctx *ctx)
+@@ -606,7 +606,7 @@ static int rkvdec_hevc_run(struct rkvdec_ctx *ctx)
  	 */
  	if ((!ctx->has_sps_lt_rps && run.sps->num_long_term_ref_pics_sps) ||
  	    (!ctx->has_sps_st_rps && run.sps->num_short_term_ref_pic_sets)) {
@@ -524,7 +526,7 @@ index fe6414a17..bd68120b7 100644
  	} else {
  		rkvdec_hevc_assemble_hw_rps(&run, &tbl->rps, &hevc_ctx->st_cache);
  	}
-@@ -613,10 +613,10 @@ static int rkvdec_hevc_run(struct rkvdec_ctx *ctx)
+@@ -615,10 +615,10 @@ static int rkvdec_hevc_run(struct rkvdec_ctx *ctx)
  
  	rkvdec_run_postamble(ctx, &run.base);
  
@@ -538,10 +540,10 @@ index fe6414a17..bd68120b7 100644
  	return 0;
  }
 diff --git a/drivers/media/platform/rockchip/rkvdec/rkvdec-vdpu383-h264.c b/drivers/media/platform/rockchip/rkvdec/rkvdec-vdpu383-h264.c
-index fb4f849d7..f3a1c31d8 100644
+index 5ec755733..a737a7799 100644
 --- a/drivers/media/platform/rockchip/rkvdec/rkvdec-vdpu383-h264.c
 +++ b/drivers/media/platform/rockchip/rkvdec/rkvdec-vdpu383-h264.c
-@@ -291,19 +291,19 @@ static void assemble_hw_pps(struct rkvdec_ctx *ctx,
+@@ -216,19 +216,19 @@ static void assemble_hw_pps(struct rkvdec_ctx *ctx,
  
  static void rkvdec_write_regs(struct rkvdec_ctx *ctx)
  {
@@ -566,7 +568,7 @@ index fb4f849d7..f3a1c31d8 100644
  			   &h264_ctx->regs.h26x_addr,
  			   sizeof(h264_ctx->regs.h26x_addr));
  }
-@@ -455,7 +455,7 @@ static int rkvdec_h264_start(struct rkvdec_ctx *ctx)
+@@ -380,7 +380,7 @@ static int rkvdec_h264_start(struct rkvdec_ctx *ctx)
  	if (!h264_ctx)
  		return -ENOMEM;
  
@@ -575,7 +577,7 @@ index fb4f849d7..f3a1c31d8 100644
  				      &h264_ctx->priv_tbl.dma, GFP_KERNEL);
  	if (!priv_tbl) {
  		ret = -ENOMEM;
-@@ -481,7 +481,7 @@ static void rkvdec_h264_stop(struct rkvdec_ctx *ctx)
+@@ -406,7 +406,7 @@ static void rkvdec_h264_stop(struct rkvdec_ctx *ctx)
  	struct rkvdec_h264_ctx *h264_ctx = ctx->priv;
  	struct rkvdec_dev *rkvdec = ctx->dev;
  
@@ -584,7 +586,7 @@ index fb4f849d7..f3a1c31d8 100644
  			  h264_ctx->priv_tbl.cpu, h264_ctx->priv_tbl.dma);
  	kfree(h264_ctx);
  }
-@@ -489,7 +489,7 @@ static void rkvdec_h264_stop(struct rkvdec_ctx *ctx)
+@@ -414,7 +414,7 @@ static void rkvdec_h264_stop(struct rkvdec_ctx *ctx)
  static int rkvdec_h264_run(struct rkvdec_ctx *ctx)
  {
  	struct v4l2_h264_reflist_builder reflist_builder;
@@ -593,7 +595,7 @@ index fb4f849d7..f3a1c31d8 100644
  	struct rkvdec_h264_ctx *h264_ctx = ctx->priv;
  	struct rkvdec_h264_run run;
  	struct rkvdec_h264_priv_tbl *tbl = h264_ctx->priv_tbl.cpu;
-@@ -514,12 +514,12 @@ static int rkvdec_h264_run(struct rkvdec_ctx *ctx)
+@@ -439,12 +439,12 @@ static int rkvdec_h264_run(struct rkvdec_ctx *ctx)
  	rkvdec_run_postamble(ctx, &run.base);
  
  	timeout_threshold = h264_ctx->regs.common.reg013_core_timeout_threshold;
@@ -611,10 +613,10 @@ index fb4f849d7..f3a1c31d8 100644
  	return 0;
  }
 diff --git a/drivers/media/platform/rockchip/rkvdec/rkvdec-vdpu383-hevc.c b/drivers/media/platform/rockchip/rkvdec/rkvdec-vdpu383-hevc.c
-index 96d938ee7..5170ca35f 100644
+index 3462d995d..d29de4e6c 100644
 --- a/drivers/media/platform/rockchip/rkvdec/rkvdec-vdpu383-hevc.c
 +++ b/drivers/media/platform/rockchip/rkvdec/rkvdec-vdpu383-hevc.c
-@@ -381,19 +381,19 @@ static void assemble_hw_pps(struct rkvdec_ctx *ctx,
+@@ -323,19 +323,19 @@ static void assemble_hw_pps(struct rkvdec_ctx *ctx,
  
  static void rkvdec_write_regs(struct rkvdec_ctx *ctx)
  {
@@ -639,7 +641,7 @@ index 96d938ee7..5170ca35f 100644
  			   &h265_ctx->regs.h26x_addr,
  			   sizeof(h265_ctx->regs.h26x_addr));
  }
-@@ -563,7 +563,7 @@ static int rkvdec_hevc_start(struct rkvdec_ctx *ctx)
+@@ -505,7 +505,7 @@ static int rkvdec_hevc_start(struct rkvdec_ctx *ctx)
  	if (!hevc_ctx)
  		return -ENOMEM;
  
@@ -648,7 +650,7 @@ index 96d938ee7..5170ca35f 100644
  				      &hevc_ctx->priv_tbl.dma, GFP_KERNEL);
  	if (!priv_tbl) {
  		ret = -ENOMEM;
-@@ -588,14 +588,14 @@ static void rkvdec_hevc_stop(struct rkvdec_ctx *ctx)
+@@ -530,14 +530,14 @@ static void rkvdec_hevc_stop(struct rkvdec_ctx *ctx)
  	struct rkvdec_hevc_ctx *hevc_ctx = ctx->priv;
  	struct rkvdec_dev *rkvdec = ctx->dev;
  
@@ -665,7 +667,7 @@ index 96d938ee7..5170ca35f 100644
  	struct rkvdec_hevc_run run;
  	struct rkvdec_hevc_ctx *hevc_ctx = ctx->priv;
  	struct rkvdec_hevc_priv_tbl *tbl = hevc_ctx->priv_tbl.cpu;
-@@ -610,7 +610,7 @@ static int rkvdec_hevc_run(struct rkvdec_ctx *ctx)
+@@ -552,7 +552,7 @@ static int rkvdec_hevc_run(struct rkvdec_ctx *ctx)
  	 */
  	if ((!ctx->has_sps_lt_rps && run.sps->num_long_term_ref_pics_sps) ||
  	    (!ctx->has_sps_st_rps && run.sps->num_short_term_ref_pic_sets)) {
@@ -674,7 +676,7 @@ index 96d938ee7..5170ca35f 100644
  		return -EINVAL;
  	}
  
-@@ -624,12 +624,12 @@ static int rkvdec_hevc_run(struct rkvdec_ctx *ctx)
+@@ -566,12 +566,12 @@ static int rkvdec_hevc_run(struct rkvdec_ctx *ctx)
  	rkvdec_run_postamble(ctx, &run.base);
  
  	timeout_threshold = hevc_ctx->regs.common.reg013_core_timeout_threshold;
@@ -805,7 +807,7 @@ index 2751f5396..0b7d6b29b 100644
  	kfree(vp9_ctx);
  }
 diff --git a/drivers/media/platform/rockchip/rkvdec/rkvdec.c b/drivers/media/platform/rockchip/rkvdec/rkvdec.c
-index db2731af0..d3b13132b 100644
+index 28854dd82..1f447f1b6 100644
 --- a/drivers/media/platform/rockchip/rkvdec/rkvdec.c
 +++ b/drivers/media/platform/rockchip/rkvdec/rkvdec.c
 @@ -11,12 +11,14 @@
@@ -1214,9 +1216,9 @@ index db2731af0..d3b13132b 100644
 -		return -EINVAL;
 +		return dev_err_probe(&pdev->dev, -ENODEV, "failed to get match data\n");
  
--	rkvdec = devm_kzalloc(&pdev->dev, sizeof(*rkvdec), GFP_KERNEL);
+-	rkvdec = devm_kzalloc_obj(&pdev->dev, *rkvdec);
 -	if (!rkvdec)
-+	core = devm_kzalloc(&pdev->dev, sizeof(*core), GFP_KERNEL);
++	core = devm_kzalloc_obj(&pdev->dev, *core);
 +	if (!core)
  		return -ENOMEM;
  
@@ -1276,17 +1278,14 @@ index db2731af0..d3b13132b 100644
  	}
  
  	ret = dma_set_coherent_mask(&pdev->dev, DMA_BIT_MASK(32));
-@@ -1816,32 +1804,26 @@ static int rkvdec_probe(struct platform_device *pdev)
+@@ -1816,30 +1804,24 @@ static int rkvdec_probe(struct platform_device *pdev)
  
  	ret = devm_request_threaded_irq(&pdev->dev, irq, NULL,
  					rkvdec_irq_handler, IRQF_ONESHOT,
 -					dev_name(&pdev->dev), rkvdec);
 +					dev_name(&pdev->dev), core);
- 	if (ret) {
--		dev_err(&pdev->dev, "Could not request vdec IRQ\n");
-+		dev_err(&pdev->dev, "Could not request core IRQ\n");
+ 	if (ret)
  		return ret;
- 	}
  
 -	rkvdec->sram_pool = of_gen_pool_get(pdev->dev.of_node, "sram", 0);
 -	if (!rkvdec->sram_pool && rkvdec->variant->num_rcb_sizes > 0)
@@ -1318,7 +1317,7 @@ index db2731af0..d3b13132b 100644
  	}
  
  	return 0;
-@@ -1849,57 +1831,254 @@ static int rkvdec_probe(struct platform_device *pdev)
+@@ -1847,54 +1829,251 @@ static int rkvdec_probe(struct platform_device *pdev)
  err_disable_runtime_pm:
  	pm_runtime_dont_use_autosuspend(&pdev->dev);
  	pm_runtime_disable(&pdev->dev);
@@ -1348,7 +1347,6 @@ index db2731af0..d3b13132b 100644
 +		iommu_domain_free(core->empty_domain);
  }
  
- #ifdef CONFIG_PM
 -static int rkvdec_runtime_resume(struct device *dev)
 +static int rkvdec_core_runtime_resume(struct device *dev)
  {
@@ -1370,15 +1368,13 @@ index db2731af0..d3b13132b 100644
 -	clk_bulk_disable_unprepare(rkvdec->num_clocks, rkvdec->clocks);
  	return 0;
  }
- #endif
  
 -static const struct dev_pm_ops rkvdec_pm_ops = {
 +static const struct dev_pm_ops rkvdec_core_pm_ops = {
- 	SET_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend,
- 				pm_runtime_force_resume)
--	SET_RUNTIME_PM_OPS(rkvdec_runtime_suspend, rkvdec_runtime_resume, NULL)
-+	SET_RUNTIME_PM_OPS(rkvdec_core_runtime_suspend,
-+			   rkvdec_core_runtime_resume, NULL)
+ 	SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend, pm_runtime_force_resume)
+-	RUNTIME_PM_OPS(rkvdec_runtime_suspend, rkvdec_runtime_resume, NULL)
++	RUNTIME_PM_OPS(rkvdec_core_runtime_suspend,
++		       rkvdec_core_runtime_resume, NULL)
 +};
 +
 +static struct platform_driver rkvdec_core_pdrv = {
@@ -1387,10 +1383,11 @@ index db2731af0..d3b13132b 100644
 +	.driver = {
 +		   .name = "rkvdec-core",
 +		   .of_match_table = of_rkvdec_match,
-+		   .pm = &rkvdec_core_pm_ops,
++		   .pm = pm_ptr(&rkvdec_core_pm_ops),
 +	},
-+};
-+
+ };
+ 
+-static struct platform_driver rkvdec_driver = {
 +static int rkvdec_bind(struct device *dev)
 +{
 +	struct rkvdec_dev *rkvdec = dev_get_drvdata(dev);
@@ -1429,9 +1426,8 @@ index db2731af0..d3b13132b 100644
 +static const struct component_master_ops rkvdec_master_ops = {
 +	.bind = rkvdec_bind,
 +	.unbind = rkvdec_unbind,
- };
- 
--static struct platform_driver rkvdec_driver = {
++};
++
 +static int rkvdec_probe(struct platform_device *pdev)
 +{
 +	const struct of_device_id *match_desc = pdev->dev.platform_data;
@@ -1456,7 +1452,7 @@ index db2731af0..d3b13132b 100644
 +		return dev_err_probe(dev, -ENODEV,
 +				     "no matching available component devices found\n");
 +
-+	rkvdec = devm_kzalloc(dev, sizeof(*rkvdec), GFP_KERNEL);
++	rkvdec = devm_kzalloc_obj(dev, *rkvdec);
 +	if (!rkvdec)
 +		return -ENOMEM;
 +
@@ -1482,7 +1478,7 @@ index db2731af0..d3b13132b 100644
  	.driver = {
 -		   .name = "rkvdec",
 -		   .of_match_table = of_rkvdec_match,
--		   .pm = &rkvdec_pm_ops,
+-		   .pm = pm_ptr(&rkvdec_pm_ops),
 +		.name = "rkvdec",
  	},
  };

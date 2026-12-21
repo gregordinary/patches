@@ -2,37 +2,45 @@
 # series/rk3588-accel.toml
 #
 # RK3588 hardware acceleration: the ordered patch series that turns a mainline
-# 7.3 kernel plus the ffmpeg/MPP userspace into the Turing RK1 media stack
+# 7.4 kernel plus the ffmpeg/MPP userspace into the Turing RK1 media stack
 # (VDPU381, VDPU2 and VPU981 decode, VEPU580 encode, RGA 2D, rocket NPU, crypto
 # offload).
 #
-# A series is owned by a kernel definition, not a device. It targets 7.3.8 and later,
-# where the rocket driver carries the job-push and task-array fixes, searches every
-# core slot when a core is removed or a job is scheduled, numbers its cores by
-# devicetree position and keeps the IOVA allocator in the refcounted `rocket_vm`, and
-# the V4L2 core and the VPU981 driver bound the HEVC and AV1 tile counts, so none of
-# those is a patch here, and every entry applies unconditionally. Each list is the
-# authoritative apply order for one source tree, applied with `git am --3way`; a
-# tree's list may span scopes (the kernel tree interleaves the media-accel,
-# rocket and crypto scopes). Paths are relative to this repo's root.
+# A series is owned by a kernel definition, not a device. It targets 7.4, where the
+# rocket driver carries the job-push and task-array fixes, searches every core slot
+# when a core is removed or a job is scheduled, numbers its cores by devicetree
+# position, keeps the IOVA allocator in the refcounted `rocket_vm`, requests its
+# clocks by name, stops the block under job_lock, waits for a running handler before a
+# reset and lets a core suspend after one, and the V4L2 core and the VPU981 driver
+# bound the HEVC and AV1 tile counts, so none of those is a patch here, and every
+# entry applies unconditionally. Each list is the authoritative apply order for one
+# source tree, applied with `git am --3way`; a tree's list may span scopes (the kernel
+# tree interleaves the media-accel, rocket and crypto scopes). Paths are relative to
+# this repo's root.
 
 # Declared intent; the builder's verify-applies gate is the enforcement.
 #
-# The floor is 7.3.8, the release that carries the last of the fixes named above. Its
-# rocket driver keeps the IOVA allocator and its lock in `rocket_vm`, the refcounted
-# address space a file, its buffers and its jobs share, and numbers the cores by
-# devicetree position. The rocket block is written against that driver: 083, 085, 086
-# and 088 name `rocket_vm`. 7.3.4 removes the gen_pool_destroy() call from rkvdec's
-# probe error path, which 044 is written against: 044 restructures that function and
-# does not delete the call itself. 060 has a kernel dependency of its own, which that
-# floor covers. Its trailing context is `rk3588-base.dtsi`'s `vdec0` node, written
-# against the `reg` and `reg-names` order the binding declares, which kernels follow
-# from 7.1.5. A kernel that keeps 060 out keeps VEPU580 encode out, so filtering it
-# per-patch would silently ship a different image rather than fail.
+# The floor is 7.4, the release that carries the last of the fixes named above:
+# b2895c80151 requests the core clocks by name, 6995680ff5b stops the block under
+# job_lock, dce0eba182f waits for a running handler before a reset and 36161ff0c00 lets
+# a core suspend after one. Its rocket driver keeps the IOVA allocator and its lock in
+# `rocket_vm`, the refcounted address space a file, its buffers and its jobs share,
+# numbers the cores by devicetree position, and checks each task's regcmd count and
+# alignment at submit. The rocket block is written against that driver: 083, 085, 086
+# and 088 name `rocket_vm`. 7.4 also moves rkvdec and hantro onto devm_kzalloc_obj() and
+# onto PM ops behind pm_ptr(), which 044 is written against, and releases hantro's
+# runtime PM reference when a ->run() fails (556ab0b2741d), which is why 075 has no
+# device_run() hunk. 7.3.4 removes the gen_pool_destroy() call from rkvdec's probe error
+# path, which 044 is written against: 044 restructures that function and does not delete
+# the call itself. 060 has a kernel dependency of its own, which that floor covers. Its
+# trailing context is `rk3588-base.dtsi`'s `vdec0` node, written against the `reg` and
+# `reg-names` order the binding declares, which kernels follow from 7.1.5. A kernel that
+# keeps 060 out keeps VEPU580 encode out, so filtering it per-patch would silently ship
+# a different image rather than fail.
 #
-# The ceiling is 7.4 because 7.3 is the newest generation the series has been dry-run
-# against, not because 7.4 is known to break it.
-applies_to_kernel = ">=7.3.8, <7.4"
+# The ceiling is 7.5 because 7.4 is the newest generation the series has been dry-run
+# against, not because 7.5 is known to break it.
+applies_to_kernel = ">=7.4, <7.5"
 
 # Kernel tree: media-accel first (decode/encode/RGA), then rocket (NPU). Applying
 # in ascending numeric order satisfies the series' dependencies: npu-volt needs
@@ -106,22 +114,23 @@ applies_to_kernel = ">=7.3.8, <7.4"
 #
 # 075 is Sascha Hauer's "media: verisilicon: Fix the cleanup when a codec ->run() fails",
 # patch 1/7 of the unmerged rk3588-jpegdec series (Pengutronix, 2026-08-19), carried
-# unmodified. The base kernel's ->run() error path is broken: rockchip_vpu981_av1_dec_run()
-# calls hantro_irq_done() and returns the error to device_run(), which finishes the job a
-# second time (a WARN_ON(!src) splat), and hantro_end_prepare_run() arms a watchdog for a
-# job that never starts, so it fires two seconds later and aborts an unrelated decode. The
-# -ENOMEM and vb2_src paths hit it, and so does the kernel's own AV1 tile-count check:
-# rockchip_vpu981_av1_dec_prepare_run() returns -EINVAL for a frame claiming more tiles
-# than userspace submitted or than the tile_info scratch holds, which makes the broken
-# path reliably reachable from a crafted tile count, so on a multi-stream box (an NVR, a
-# multi-client Jellyfin) a rejection can disrupt a concurrent decode. 075 gives
-# hantro_end_prepare_run() an error argument so a failed ->run() completes the media
-# request without the double finish or the watchdog mis-arm, which makes that rejection
-# fully clean. It is a codec-agnostic core change touching every hantro codec's ->run()
-# caller and hantro_end_prepare_run()'s signature, and it is dropped when it lands
-# upstream rather than rebased. The rest of that series (the VPU720 JPEG decoder, patches
-# 4-7) is deliberately NOT carried: no ffmpeg path drives a Rockchip hardware JPEG decoder,
-# so the driver would have no consumer here (see TODO.md section 4).
+# without the device_run() hunk 7.4 already has. The base kernel's ->run() error path is
+# broken: rockchip_vpu981_av1_dec_run() calls hantro_irq_done() and returns the error to
+# device_run(), which finishes the job a second time (a WARN_ON(!src) splat), and
+# hantro_end_prepare_run() arms a watchdog for a job that never starts, so it fires two
+# seconds later and aborts an unrelated decode. The -ENOMEM and vb2_src paths hit it, and
+# so does the kernel's own AV1 tile-count check: rockchip_vpu981_av1_dec_prepare_run()
+# returns -EINVAL for a frame claiming more tiles than userspace submitted or than the
+# tile_info scratch holds, which makes the broken path reliably reachable from a crafted
+# tile count, so on a multi-stream box (an NVR, a multi-client Jellyfin) a rejection can
+# disrupt a concurrent decode. 075 gives hantro_end_prepare_run() an error argument so a
+# failed ->run() completes the media request without the double finish or the watchdog
+# mis-arm, which makes that rejection fully clean. It is a codec-agnostic core change
+# touching every hantro codec's ->run() caller and hantro_end_prepare_run()'s signature,
+# and it is dropped when it lands upstream rather than rebased. The rest of that series
+# (the VPU720 JPEG decoder, patches 4-7) is deliberately NOT carried: no ffmpeg path
+# drives a Rockchip hardware JPEG decoder, so the driver would have no consumer here (see
+# TODO.md section 4).
 #
 # 076 pads the decoded stride to 64 bytes, which is a no-op for every 8-bit format
 # and the whole of the 10-bit hardware filter path. The packed 10-bit capture
@@ -227,6 +236,19 @@ applies_to_kernel = ">=7.3.8, <7.4"
 # rather than clamped. 8176 is 511 macroblocks and the last size that works. The
 # format entry is shared by the Rockchip JPEG encoder variants, so the correction
 # reaches all of them; it was measured on the RK3588 VEPU121 that 0019 drives.
+#
+# 086 and 087 are Daniel Golle's, from his HEVC RPS series as posted to linux-media
+# (v2, patches 1 and 6 of 7), and rk3576-fixes takes them too: the HEVC run preamble
+# and the short-term RPS cache they fix are shared by the VDPU381 and the VDPU383.
+# 086 applies a request before the HEVC run looks up its controls. Applying it can
+# reallocate a dynamic-array control, so pointers taken before it can point at freed
+# memory, and a client reaches that by passing more elements of such a control than
+# in any earlier request. 087 rebuilds the short-term RPS table whenever any set or
+# the number of sets changes. The driver compares only the first set against a cache
+# that starts zeroed, so a change in a later set leaves the hardware decoding against
+# the old table, and a stream whose first set is empty never gets one. 087 is ported
+# onto 083 and sizes its cache by the bound 083 defines. Patch 2 of that series is
+# rk3576/kernel 112, which completes a request only the VDPU383 refuses.
 
 #
 # 088 resets the NPU before detaching its IOMMU domain. rocket_reset() is entered
@@ -236,28 +258,16 @@ applies_to_kernel = ">=7.3.8, <7.4"
 # bank on every faulting job and, when the same handshake fails again behind the
 # group's default domain, a WARN in the IOMMU core: a taint and a backtrace, and a
 # panic under panic_on_warn. drm_rocket_task.regcmd is a raw NPU IOVA the driver
-# writes into the PC block unvalidated and /dev/accel is group `render`, so an
-# unprivileged client reaches it by pointing one field at an unmapped address.
-# Resetting first quiesces the master -- and the reset is why the domain has to be
-# dropped at all -- so by the detach the handshake has something it can stall.
+# writes into the PC block with only its alignment checked, and /dev/accel is group
+# `render`, so an unprivileged client reaches it by pointing one field at an unmapped
+# address. Resetting first quiesces the master -- and the reset is why the domain has
+# to be dropped at all -- so by the detach the handshake has something it can stall.
+# The job's runtime PM reference is dropped after the detach, since it is what keeps
+# the power domain up while the group is detached.
 # Validated on RK3588 silicon: thirty client-requested DMA faults per arm give 60
 # stall timeouts without it, exactly two per fault, and zero with it, the thirty
 # job timeouts unchanged. The RK3576 reaches the same detach and produces the same
 # stall lines but not the WARN, so it is carried here only.
-#
-# 089 is Igor Paunovic's, taken from linux-rockchip where it is headed upstream, and
-# it is the reason the driver holds the clocks it says it does. rocket_core_init()
-# hands core->clks to devm_clk_bulk_get() with every .id left NULL, and a NULL con_id
-# resolves by INDEX, so all four entries come back holding the first clock of the DT
-# property -- ACLK_NPUn, four times. hclk, pclk and the SCMI compute clock are never
-# prepared or enabled by this driver at all; the NPU runs only because the power-domain
-# driver sets GENPD_FLAG_PM_CLK and its attach_dev() adds every clock in the node to
-# the pm_clk list. 081's clock lever is unaffected either way, since it acquires "npu"
-# by name itself, but a driver that holds no handle on the clock it re-rates is one
-# accident away from a real defect and blocks any OPP work. rk3588-base.dtsi names all
-# four clocks on all three cores, so the named lookup cannot fail here. The kernel
-# carries the change from 7.4 (b2895c80151), and the RK3576 series builds on it there,
-# so 089 retires when this series moves to 7.4.
 #
 # The AV1 decoder's IOMMU is the kernel's own from 7.2 (`iommu: Add verisilicon IOMMU
 # driver`), so this series carries no patch for it. `CONFIG_VSI_IOMMU` is a tristate
@@ -266,48 +276,6 @@ applies_to_kernel = ">=7.3.8, <7.4"
 # a kconfig fragment, and `fragments/accel/full.config` is where it does. A patch could
 # not supply it -- a defconfig hunk is all a patch has, and it would conflict on every
 # bump.
-#
-# 090 takes rocket_job_handle_irq()'s OPERATION_ENABLE and INTERRUPT_CLEAR writes under
-# job_lock. rocket_job_hw_submit() writes OPERATION_ENABLE from inside that lock, so a
-# completion's zero landing after a submit's one stops a task that has only just
-# started. The threaded handler cannot race itself, so the second writer here is
-# rocket_reset() -- entered from rocket_job_timedout(), which a client reaches through
-# the same unvalidated regcmd IOVA that 088 covers. The kernel carries the change from
-# 7.4 (6995680ff5b); on the RK3576 the poll work and the interrupt thread make the two
-# writers concurrent outright.
-#
-# 091 is 090's other half, from the RK3576 series -- Jiaxing Hu's patch, suggested by
-# Igor Paunovic, tracked at its v14 posting. rocket_reset() calls drm_sched_stop(), which stops
-# the scheduler and returns; it does not wait for a threaded handler that is already
-# running, so the comment that followed it -- "Remaining interrupts have been handled"
-# -- stated an assumption rather than something the code arranged. A handler mid-flight
-# when the reset starts keeps running against a core rocket_core_reset() is about to put
-# through a reset, and against an in_flight_job the reset has already dropped. The
-# synchronize_irq() has to sit between drm_sched_stop() and the job_lock guard: after
-# 090 the handler holds job_lock for its whole body, so waiting for it from inside that
-# lock would deadlock rather than fence anything, and both callers run in process
-# context so sleeping there is allowed. Ahead of the wait it clears INTERRUPT_MASK,
-# because waiting alone fences the handler that is running and not the completion the
-# hardware is still entitled to raise: hw_submit() arms the mask on every submit and
-# only the hardirq clears it, so on an ordinary timeout it is still live. That write is
-# the function's first register access and the function holds no runtime PM reference of
-# its own -- drm_sched_stop() drops every pending job's credits, so nothing keeps the
-# core resumed and a register access with the domain down takes an async SError -- hence
-# pm_runtime_get_if_active(), which holds a reference rather than sampling one, and > 0
-# rather than != 0: that helper tests power.disable_depth before power.runtime_status, so
-# -EINVAL masks a suspended device rather than excluding one, and this driver makes that
-# state in both pm_runtime_force_suspend() and rocket_core_fini(). The cost is the other
-# half of that ambiguity: a core still up with runtime PM disabled keeps its mask and its
-# latched bits, because writing to it would mean writing to the half that is down as
-# well. Beside the mask it
-# clears INTERRUPT_CLEAR, because masking ends nothing already raised: the hardirq decides
-# on INTERRUPT_RAW_STATUS alone and the line is IRQF_SHARED, so a latched completion bit
-# and another device's interrupt together wake the threaded handler again after the sync
-# has returned. It does
-# not close the window where a handler has already read in_flight_job -- that is 090's
-# -- and the two are complementary. The kernel carries the change from 7.4
-# (dce0eba182f).
-
 #
 # 093 arms the interrupt the in-flight job can actually raise. PC_OPERATION_ENABLE is a
 # per-block bitmap and the completion classes are disjoint: a convolution or a matmul
@@ -344,23 +312,6 @@ applies_to_kernel = ">=7.3.8, <7.4"
 #
 # Not run on hardware. It applies under strict git am, builds warning-clean at W=1, and
 # the defect it fixes was measured on silicon; the fix path itself has not been executed.
-#
-# 097 is Jiaxing Hu's, from the RK3576 series, and puts the in-flight job's runtime PM
-# reference back with pm_runtime_put_autosuspend() rather than pm_runtime_put_noidle().
-# A bare put requests nothing, so a core comes out of a timeout at usage_count 0 and
-# still runtime-active: it does not suspend until something else asks, and on a core
-# that takes no further submits nothing ever does -- the clocks stay enabled and the
-# domain stays up for as long as the driver is bound. It also matches the put in the
-# completion path a few lines away. The measured failure behind it upstream is RK3576's,
-# where the power domain does a bus-interface reset on power-on that a core which never
-# suspends never gets; Igor Paunovic's RK3588 differential -- 45 induced resets, all on
-# core 0 -- found the domain dropping either way on this part, so here the change is
-# that the driver stops producing a state it produces nowhere else. It requires 091, and
-# not only for the comment it rewrites: 091's synchronize_irq() is what guarantees no
-# threaded handler is still running to touch the core this makes suspendable. The other
-# put in the file, on rocket_job_run()'s failed get_sync(), stays a bare put_noidle(),
-# which unwinds a reference to a device that never resumed. The kernel carries the
-# change from 7.4 (36161ff0c00).
 #
 # 100-103 are the crypto scope and are the RK356x/RK3588 second-generation crypto
 # offloader: AES (ECB/CBC/XTS) and SHA-1/256/384/512, MD5 and SM3 over an LLI-based
@@ -420,17 +371,15 @@ kernel = [
     "media-accel/kernel/083-rkvdec-bound-sps-rps-tables.patch",
     "media-accel/kernel/084-hantro-raise-vpu981-av1-frame-size.patch",
     "media-accel/kernel/085-hantro-jpeg-enc-max-frame-size.patch",
+    "media-accel/kernel/086-rkvdec-hevc-apply-request-controls-first.patch",
+    "media-accel/kernel/087-rkvdec-hevc-cache-every-short-term-rps-set.patch",
     "rocket/081-rocket-drv-npu-clk.patch",
     "rocket/082-rocket-drv-npu-volt.patch",
     "rocket/083-rocket-drv-iommu-keepattach.patch",
     "rocket/085-rocket-drv-uapi-extensible-structs.patch",
     "rocket/086-rocket-drv-batched-submit.patch",
     "rocket/088-rocket-drv-reset-before-iommu-detach.patch",
-    "rocket/089-rocket-drv-clocks-by-name.patch",
-    "rocket/090-rocket-drv-irq-under-job-lock.patch",
-    "rocket/091-rocket-drv-irq-sync-before-reset.patch",
     "rocket/093-rocket-drv-ppu-completion.patch",
-    "rocket/097-rocket-drv-suspend-after-reset.patch",
     "crypto/kernel/100-dt-bindings-crypto-rockchip-rk356x-rk3588-engine.patch",
     "crypto/kernel/101-crypto-rockchip-rk356x-rk3588-offloader.patch",
     "crypto/kernel/102-arm64-dts-rockchip-rk356x-crypto-node.patch",

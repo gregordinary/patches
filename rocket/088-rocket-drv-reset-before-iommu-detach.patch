@@ -25,9 +25,9 @@ returned.  __iommu_group_set_core_domain() turns that into
 
 which is a taint and a backtrace, and a panic on a kernel booted with
 panic_on_warn.  drm_rocket_task.regcmd is a raw NPU IOVA that
-rocket_job_hw_submit() writes into the PC block unvalidated, and
-/dev/accel/accel0 is group `render`, so an unprivileged client reaches
-this by pointing one field at an unmapped address.
+rocket_job_hw_submit() writes into the PC block with only its alignment
+checked, and /dev/accel/accel0 is group `render`, so an unprivileged
+client reaches this by pointing one field at an unmapped address.
 
 Reset the core first.  The reset quiesces the master and wipes the MMU
 page-table base -- which is already why the domain has to be dropped at
@@ -39,6 +39,10 @@ in_flight_job, which the IRQ path also touches; core->attached_domain is
 written only from the drm_sched run/reset path, and drm_sched_stop()
 above has already fenced off run_job for this core (the serialisation
 083 documents at the other write site).
+
+The job's runtime PM reference is dropped after the detach rather than
+straight after the reset: it is what keeps the power domain up while the
+group is detached.
 
 VERIFIED ON RK3588 SILICON (Turing RK1, 7.1.1, rocket 081-087 built
 out-of-tree).  Thirty client-requested DMA faults per arm --
@@ -66,17 +70,24 @@ carried as an RK3588 patch and the RK3576 series does not need it.
 
 Signed-off-by: gregordinary <33880035+gregordinary@users.noreply.github.com>
 ---
- drivers/accel/rocket/rocket_job.c | 32 +++++++++++++++++++------------
- 1 file changed, 20 insertions(+), 12 deletions(-)
+ drivers/accel/rocket/rocket_job.c | 36 +++++++++++++++++++------------
+ 1 file changed, 22 insertions(+), 14 deletions(-)
 
 diff --git a/drivers/accel/rocket/rocket_job.c b/drivers/accel/rocket/rocket_job.c
-index 7f6a88de8..defc0c8ad 100644
+index dbfb1a3a0..888e13bd5 100644
 --- a/drivers/accel/rocket/rocket_job.c
 +++ b/drivers/accel/rocket/rocket_job.c
-@@ -480,23 +480,31 @@ rocket_reset(struct rocket_core *core, struct drm_sched_job *bad)
- 		if (core->in_flight_job)
- 			pm_runtime_put_noidle(core->dev);
- 
+@@ -520,28 +520,36 @@ rocket_reset(struct rocket_core *core, struct drm_sched_job *bad)
+ 	/*
+ 	 * Remaining interrupts have been handled, but we might still have
+ 	 * stuck jobs. Let's make sure the PM counters stay balanced by
+-	 * dropping the job's reference once the core has been reset.
++	 * dropping the job's reference once the core has been reset and its
++	 * IOMMU domain detached.
+ 	 */
+ 	scoped_guard(mutex, &core->job_lock) {
+ 		put_job_ref = core->in_flight_job;
+-
 -		/*
 -		 * The reset wipes the IOMMU page-table base, so drop the
 -		 * attached domain to force the next job to re-attach and
@@ -114,8 +125,8 @@ index 7f6a88de8..defc0c8ad 100644
 +		core->attached_domain = NULL;
 +	}
 +
- 	/* NPU has been reset, we can clear the reset pending bit. */
- 	atomic_set(&core->reset.pending, 0);
+ 	if (put_job_ref)
+ 		pm_runtime_put_autosuspend(core->dev);
  
 -- 
 2.43.0

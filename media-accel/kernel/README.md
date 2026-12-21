@@ -33,9 +33,9 @@ series fits together.
 23. `087-rkvdec-hevc-cache-every-short-term-rps-set.patch`
 
 The order is the series' list, not the filename prefixes; the prefixes only make the
-directory read the same way. `086` and `087` are taken by `rk3576-fixes`, after `083`;
-`rk3588-accel` does not list them. The gaps between them are deliberate room to slot a patch
-in without renumbering a committed series.
+directory read the same way. `rk3588-accel` takes the whole list; `rk3576-fixes` takes
+`083`, `086` and `087`, interleaved with its own patches. The gaps between them are
+deliberate room to slot a patch in without renumbering a committed series.
 
 ## Provenance, and what that implies
 
@@ -65,14 +65,14 @@ The patches here come from different places, and they age differently:
   are and changes two properties each: the compatible, which selects this driver and
   distinguishes the two RGA3 cores, and the register window, which has to span the 4 KiB
   the driver needs to reach the core's IOMMU block at `+0xf00`.
-- **`075` — upstream core fix.** Sascha Hauer's fix for the hantro
-  `->run()` error paths (patch 1/7 of the unmerged rk3588-jpegdec series). The base
-  kernel double-finishes a failed decode and mis-arms the watchdog, and the kernel's own
-  AV1 tile-count rejection in `rockchip_vpu981_av1_dec_prepare_run()` rides that path, so
-  a crafted tile count reaches it; `075` gives `hantro_end_prepare_run()` an error
-  argument so the rejection is clean. Carried unmodified and retires when it merges. The
-  JPEG decoder the rest of that series adds is not carried — nothing in our userspace
-  can drive a hardware JPEG decoder.
+- **`075` — upstream core fix.** Sascha Hauer's fix for the hantro `->run()` error paths
+  (patch 1/7 of the unmerged rk3588-jpegdec series). The base kernel double-finishes a
+  failed decode and mis-arms the watchdog, and the kernel's own AV1 tile-count rejection
+  in `rockchip_vpu981_av1_dec_prepare_run()` rides that path, so a crafted tile count
+  reaches it; `075` gives `hantro_end_prepare_run()` an error argument so the rejection is
+  clean. Carried without its `device_run()` hunk, which 7.4 already has (`556ab0b2741d`),
+  and retires when it merges. The JPEG decoder the rest of that series adds is not carried
+  — nothing in our userspace can drive a hardware JPEG decoder.
 
 - **`076` — our own patch, for a consumer upstream does not have.** The packed 10-bit
   capture formats carry five bytes per four samples, so NV15 and NV20 get a stride of
