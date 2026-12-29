@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# series/eaidk-310-loader.toml
+#
+# The EAIDK-310's u-boot: mainline plus a target for the board. The target
+# is the generic RK3328 one with u-boot's own DDR initialization, which
+# runs the board's LPDDR3 at 798 MHz. rk3328/README.md has the
+# measurements.
+
+# No version envelope. This series patches only u-boot, so it makes no kernel
+# claim (no applies_to_kernel). It targets the one u-boot generation the board
+# runs, so it declares no applies_to_uboot either; the builder's git-am pass is
+# what enforces that the series applies.
+
+# The kernel fixes ride the kernel axis in the rk3328-fixes series, not here.
+kernel    = []
+ffmpeg    = []
+userspace = []
+
+# u-boot tree, applied with `git am`:
+#
+#   0001  add eaidk-310-rk3328_defconfig and its device tree.
+uboot = [
+    "rk3328/uboot/boards/eaidk-310/0001-add-the-eaidk-310-target.patch",
+]

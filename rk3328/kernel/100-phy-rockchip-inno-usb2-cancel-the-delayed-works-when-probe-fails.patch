@@ -1,0 +1,82 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: gregordinary <33880035+gregordinary@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 17:30:45 -0500
+Subject: [PATCH] phy: rockchip-inno-usb2: cancel the delayed works when probe
+ fails
+
+rockchip_usb2phy_otg_port_init() registers an extcon notifier and
+schedules otg_sm_work to sync the initial state. When a later step of
+the probe fails, devres frees the rockchip_usb2phy structure while that
+work's timer is still pending, and the timer softirq then runs a timer
+in freed memory.
+
+The host port's phy-supply returning -EPROBE_DEFER is enough. On an
+RK3228H board whose supply is a fixed regulator that probes
+asynchronously, the first probe defers on some boots, and two seconds
+later the kernel reports:
+
+  WARNING: kernel/time/timer.c:1787 at __run_timers+0x314/0x32c
+
+Initialize the three delayed works with devm_delayed_work_autocancel(),
+so that devres cancels them before it frees the structure. otg_sm_work
+queues chg_work, so register it after chg_work: devres releases in
+reverse order.
+
+Fixes: 0c42fe48fd23 ("phy: rockchip-inno-usb2: support otg-port for rk3399")
+Fixes: 0e08d2a727e6 ("phy: rockchip-inno-usb2: add a new driver for Rockchip usb2phy")
+Cc: stable@vger.kernel.org
+Signed-off-by: gregordinary <33880035+gregordinary@users.noreply.github.com>
+Assisted-by: Claude:claude-opus-5-6
+---
+ drivers/phy/rockchip/phy-rockchip-inno-usb2.c | 21 ++++++++++++++++---
+ 1 file changed, 18 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/phy/rockchip/phy-rockchip-inno-usb2.c b/drivers/phy/rockchip/phy-rockchip-inno-usb2.c
+index 848c07ccb..b24ab82c5 100644
+--- a/drivers/phy/rockchip/phy-rockchip-inno-usb2.c
++++ b/drivers/phy/rockchip/phy-rockchip-inno-usb2.c
+@@ -8,6 +8,7 @@
+ #include <linux/clk.h>
+ #include <linux/clk-provider.h>
+ #include <linux/delay.h>
++#include <linux/devm-helpers.h>
+ #include <linux/extcon-provider.h>
+ #include <linux/interrupt.h>
+ #include <linux/io.h>
+@@ -1265,7 +1266,10 @@ static int rockchip_usb2phy_host_port_init(struct rockchip_usb2phy *rphy,
+ 	rport->suspended = true;
+ 
+ 	mutex_init(&rport->mutex);
+-	INIT_DELAYED_WORK(&rport->sm_work, rockchip_usb2phy_sm_work);
++	ret = devm_delayed_work_autocancel(rphy->dev, &rport->sm_work,
++					   rockchip_usb2phy_sm_work);
++	if (ret)
++		return ret;
+ 
+ 	ret = rockchip_usb2phy_port_irq_init(rphy, rport, child_np);
+ 	if (ret) {
+@@ -1315,8 +1319,19 @@ static int rockchip_usb2phy_otg_port_init(struct rockchip_usb2phy *rphy,
+ 		goto out;
+ 	}
+ 
+-	INIT_DELAYED_WORK(&rport->chg_work, rockchip_chg_detect_work);
+-	INIT_DELAYED_WORK(&rport->otg_sm_work, rockchip_usb2phy_otg_sm_work);
++	/*
++	 * The otg_sm_work queues the chg_work, so register it last: devres
++	 * cancels in reverse order.
++	 */
++	ret = devm_delayed_work_autocancel(rphy->dev, &rport->chg_work,
++					   rockchip_chg_detect_work);
++	if (ret)
++		goto out;
++
++	ret = devm_delayed_work_autocancel(rphy->dev, &rport->otg_sm_work,
++					   rockchip_usb2phy_otg_sm_work);
++	if (ret)
++		goto out;
+ 
+ 	ret = rockchip_usb2phy_port_irq_init(rphy, rport, child_np);
+ 	if (ret) {
+-- 
+2.43.0
+

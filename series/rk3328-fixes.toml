@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# series/rk3328-fixes.toml
+#
+# RK3328 kernel-fix series: fixes a mainline kernel needs on RK3328 and
+# RK3228H boards, each written to upstream standards and meant to leave
+# this repo. Referenced by kernels/rk3328-mainline-7.4. Each list is the
+# authoritative apply order for one source tree, applied with `git am`;
+# paths are relative to this repo's root.
+
+# Declared intent; the builder's verify-applies gate is the enforcement.
+# 7.4 is the one generation the series is tested on.
+applies_to_kernel = ">=7.4, <7.5"
+
+# Kernel tree:
+#
+#   100  cancel the USB 2.0 PHY's delayed works when its probe fails.
+#        Without it, a probe that defers on the host port's supply frees
+#        the driver's structure with a timer pending. Retire it once a
+#        kernel the series targets includes the fix.
+kernel = [
+    "rk3328/kernel/100-phy-rockchip-inno-usb2-cancel-the-delayed-works-when-probe-fails.patch",
+]
+
+ffmpeg    = []
+userspace = []
+uboot     = []
